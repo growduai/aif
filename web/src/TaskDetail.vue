@@ -4,10 +4,12 @@ import { X } from 'lucide-vue-next'
 import { explain, request, stateLabel, type Artifact, type TaskDetail } from './api'
 
 const props = defineProps<{ person: string; task: string }>()
-const emit = defineEmits<{ busy: [value: boolean]; close: []; changed: [] }>()
+const emit = defineEmits<{ busy: [value: boolean]; close: []; changed: []; open: [task: string] }>()
 const data = ref<TaskDetail>(), busy = ref(false), error = ref(''), notice = ref('')
 const note = ref(''), body = ref(''), mode = ref<'' | 'return' | 'revise'>('')
 const report = ref('')
+const reportSummary = ref('')
+const checkFor = ref<Artifact>(), platform = ref('wechat'), account = ref(''), visibility = ref('public')
 const state = computed(() => data.value?.task.state || '')
 function can(a: string) { return !!data.value?.actions.includes(a) && !busy.value }
 async function run(fn: () => Promise<void>, done?: string) {
@@ -21,11 +23,28 @@ async function apply(path: string, payload: object, done: string) {
 async function openArtifact(a: Artifact, download: boolean) {
   await run(async () => {
     const blob = await (await request(`people/${props.person}/tasks/${props.task}/artifacts/${a.step}/${a.index}`)).blob()
-    if (a.kind === 'check_report' && !download) { report.value = await blob.text(); return }
+    if (a.kind === 'check_report' && !download) {
+      report.value = await blob.text()
+      try { const r = JSON.parse(report.value); reportSummary.value = r.publishable ? `可以发布：${r.platform} 的 ${r.blocking?.length ?? 0} 项阻塞均已通过。` : `暂不能发布：${(r.blocking || []).join('、')}${r.effect === 'none' ? '。本次只做了检查，没有上传或发布。' : ''}` } catch { reportSummary.value = '' }
+      return
+    }
     const url = URL.createObjectURL(blob)
     if (download) { const el = document.createElement('a'); el.href = url; el.download = a.path.split('/').pop() || a.kind; el.click(); setTimeout(() => URL.revokeObjectURL(url), 30000) }
     else window.open(url, '_blank')
   })
+}
+function startCheck(a: Artifact) {
+  checkFor.value = a
+  platform.value = a.kind === 'video' ? 'bilibili' : 'wechat'
+}
+async function runCheck() {
+  const a = checkFor.value
+  if (!a || !account.value.trim()) return
+  await run(async () => {
+    const next = await (await request(`people/${props.person}/tasks/check`, { source: props.task, step: a.step, index: a.index, platform: platform.value.trim(), account: account.value.trim(), visibility: visibility.value })).json() as TaskDetail
+    checkFor.value = undefined; account.value = ''
+    emit('changed'); emit('open', next.task.task_id)
+  }, '已创建分发检查任务。')
 }
 function accept() {
   const sha = data.value?.review?.sha256
@@ -63,8 +82,19 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
           <li v-for="a in data.artifacts" :key="a.step + a.index"><code>{{ a.kind }}</code><span :title="a.sha256">{{ a.path }}</span>
             <button v-if="a.kind==='preview'" @click="openArtifact(a, false)">打开预览</button>
             <button v-else-if="a.kind==='check_report'" @click="openArtifact(a, false)">{{ report ? '重新查看' : '查看' }}</button>
-            <button v-else class="plain" @click="openArtifact(a, true)">下载</button></li>
+            <button v-else class="plain" @click="openArtifact(a, true)">下载</button>
+            <button v-if="state==='Completed' && ['article_bundle','video'].includes(a.kind)" @click="startCheck(a)">分发前检查</button></li>
         </ul>
+        <form v-if="checkFor" class="row wrap check" @submit.prevent="runCheck">
+          <input aria-label="平台" v-model="platform" required maxlength="40" list="platforms">
+          <datalist id="platforms"><option v-for="p in ['wechat','toutiao','bilibili','douyin','channels']" :key="p" :value="p"></option></datalist>
+          <input aria-label="账号引用" v-model="account" required maxlength="120" placeholder="账号引用，例如 main">
+          <select aria-label="可见范围" v-model="visibility"><option value="public">公开</option><option value="private">仅自己</option><option value="unlisted">不公开列出</option></select>
+          <button class="primary" :disabled="busy || !account.trim()">开始检查</button>
+          <button type="button" @click="checkFor = undefined">取消</button>
+          <small>只读检查：核对摘要、平台限额、账号引用和发布确认，不上传不发布。</small>
+        </form>
+        <p v-if="report" class="stop">{{ reportSummary }}</p>
         <pre v-if="report" class="report">{{ report }}</pre>
       </template>
       <template v-if="data.review">
@@ -111,5 +141,8 @@ pre, textarea { background: #fff; white-space: pre-wrap; overflow-wrap: anywhere
 .artifacts { list-style: none; padding: 0; margin: 0 0 14px; font-size: 14px }
 .artifacts li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line) }
 .artifacts span { flex: 1; overflow-wrap: anywhere }
+.check { margin: 0 0 14px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px }
+.check small { flex-basis: 100%; color: #456459 }
+.check input { flex: 1 1 140px; width: auto; min-width: 0 }
 .report { max-height: 360px; overflow: auto; padding: 12px 16px; border-radius: 10px }
 </style>

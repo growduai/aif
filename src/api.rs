@@ -157,6 +157,7 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             post(tasks::return_note),
         )
         .route("/api/people/{id}/tasks/{tid}/revise", post(tasks::revise))
+        .route("/api/people/{id}/tasks/check", post(tasks::check))
         .route(
             "/api/people/{id}/tasks/article",
             post(tasks::article).layer(upload_limit),

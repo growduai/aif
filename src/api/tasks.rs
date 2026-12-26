@@ -349,3 +349,43 @@ pub(super) async fn revise(
         .map_err(usage_error)?;
     Ok(Json(detail_inner(&ws, &id, &tid).await?))
 }
+
+#[derive(Deserialize)]
+pub(super) struct Check {
+    source: String,
+    step: String,
+    index: usize,
+    platform: String,
+    account: String,
+    visibility: String,
+    #[serde(default)]
+    title: Option<String>,
+}
+/// 从已审核交付物创建只读的分发检查任务。
+pub(super) async fn check(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<Check>,
+) -> Data {
+    let _guard = ws.lock()?;
+    ws.person(&id).await?;
+    let source = target(&input.source)?;
+    let step = target(&input.step)?;
+    let (tid, _state, _intent) = app::publish::create_check_task(
+        &ws.pool,
+        &ws.root,
+        &id,
+        app::publish::CheckRequest {
+            source_task: source,
+            source_step: step,
+            artifact_index: input.index,
+            platform: &input.platform,
+            account: &input.account,
+            visibility: &input.visibility,
+            title: input.title.as_deref(),
+        },
+    )
+    .await
+    .map_err(usage_error)?;
+    Ok(Json(detail_inner(&ws, &id, &tid).await?))
+}

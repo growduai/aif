@@ -161,7 +161,7 @@ function state(s: unknown) { return states[s as string] || s }
       </form>
       <div class="list"><button v-for="t in tasks" :key="t.task_id as string" class="row task-row" :aria-current="openTask===t.task_id" @click="openTask = openTask===t.task_id ? '' : (t.task_id as string)"><small>{{ t.title }}</small>{{ state(t.state) }}{{ t.stop_reason ? ' · ' + t.stop_reason : '' }}<span class="spacer"></span><small>{{ (t.task_id as string).slice(-8) }}</small></button>
         <p v-if="!tasks.length">暂无任务。在 CLI 中用 aip task create 开始。</p></div>
-      <TaskDetail v-if="openTask" :person="id" :task="openTask" @busy="busy=$event" @close="openTask=''" @changed="loadTasks" />
+      <TaskDetail v-if="openTask" :key="openTask" :person="id" :task="openTask" @busy="busy=$event" @close="openTask=''" @changed="loadTasks" @open="openTask = $event" />
     </section>
   </div>
 </template>
