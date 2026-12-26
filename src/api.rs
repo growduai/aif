@@ -22,6 +22,7 @@ mod capabilities;
 mod chat;
 mod files;
 mod studio;
+mod tasks;
 #[cfg(test)]
 mod tests;
 
@@ -146,6 +147,15 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         )
         .route("/api/people/{id}/productions", get(studio::productions))
         .route("/api/people/{id}/tasks", get(studio::tasks))
+        .route("/api/people/{id}/tasks/{tid}", get(tasks::detail))
+        .route("/api/people/{id}/tasks/{tid}/pause", post(tasks::pause))
+        .route("/api/people/{id}/tasks/{tid}/cancel", post(tasks::cancel))
+        .route("/api/people/{id}/tasks/{tid}/accept", post(tasks::accept))
+        .route(
+            "/api/people/{id}/tasks/{tid}/return",
+            post(tasks::return_note),
+        )
+        .route("/api/people/{id}/tasks/{tid}/revise", post(tasks::revise))
         .fallback(get(static_file))
         .with_state(Arc::new(Workspace { root, pool }))
         .layer(middleware::from_fn_with_state(host, local_only)))

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, History, Upload } from 'lucide-vue-next'
 import { date, explain, request, type Detail, type Person, type Studio } from './api'
+import TaskDetail from './TaskDetail.vue'
 
 const props = defineProps<{ person: Person; detail: Detail; reload: () => Promise<void> }>()
 const emit = defineEmits<{ busy: [value: boolean] }>()
@@ -10,7 +11,7 @@ const data = ref<Studio>(), busy = ref(false), error = ref(''), notice = ref('')
 type Role = keyof typeof labels
 const role = ref<Role>('voice'), url = ref(''), productions = ref<Record<string,string>[]>([]), tasks = ref<Record<string,unknown>[]>([])
 const provider = ref(''), model = ref(''), voice = ref(''), prompt = ref(''), file = ref<File>(), pick = ref<HTMLInputElement>()
-const note = ref(''), importRole = ref<Role>('voice')
+const note = ref(''), importRole = ref<Role>('voice'), openTask = ref('')
 const labels = { voice: '声音', portrait: '形象', brand: '品牌名', logo: '标识', intro: '片头', outro: '片尾' }
 const channel: Record<string,string> = { brand: 'chat', voice: 'tts', portrait: 'image', logo: 'image', intro: 'video', outro: 'video' }
 const accept: Record<Role,string> = { voice: '.wav,.mp3', portrait: '.png', brand: '.txt', logo: '.png', intro: '.mp4', outro: '.mp4' }
@@ -23,6 +24,9 @@ async function run(fn: () => Promise<void>) {
   if (busy.value) return
   clear(); busy.value = true; emit('busy', true)
   try { await fn() } catch(e) { error.value = explain(e) } finally { busy.value = false; emit('busy', false) }
+}
+async function loadTasks() {
+  tasks.value = await (await request(`${path}/tasks`)).json()
 }
 async function load() {
   data.value = await (await request(`${path}/studio`)).json()
@@ -70,7 +74,8 @@ function save() {
   run(async () => { await apply(`${path}/studio/save`, { message: note.value }); note.value = ''; notice.value = '已保存人物提交。' })
 }
 function onPick(e: Event) { file.value = (e.target as HTMLInputElement).files?.[0] }
-function state(s: unknown) { return ({ waiting: '等待审核', running: '进行中', paused: '已暂停', done: '已完成', failed: '失败', cancelled: '已取消' } as Record<string,string>)[s as string] || s }
+const states: Record<string,string> = { Running: '进行中', Paused: '已暂停', NeedsHuman: '待人工处理', ReviewRequired: '待审核', Completed: '已完成', Failed: '失败', Cancelled: '已取消' }
+function state(s: unknown) { return states[s as string] || s }
 </script>
 
 <template>
@@ -125,8 +130,9 @@ function state(s: unknown) { return ({ waiting: '等待审核', running: '进行
       <div class="list"><div v-for="p in productions" :key="p.production_id" class="row"><small>{{ p.title }}</small>{{ p.stage }} · {{ p.status }}<span class="spacer"></span><small>{{ date(p.updated_at) }}</small></div>
         <p v-if="!productions.length">暂无制作记录。在 CLI 中用 aip production create 开始。</p></div>
       <h3>任务</h3>
-      <div class="list"><div v-for="t in tasks" :key="t.task_id as string" class="row"><small>{{ t.title }}</small>{{ state(t.state) }}{{ t.stop_reason ? ' · ' + t.stop_reason : '' }}<span class="spacer"></span><small>{{ t.task_id as string }}</small></div>
-        <p v-if="!tasks.length">暂无任务。</p></div>
+      <div class="list"><button v-for="t in tasks" :key="t.task_id as string" class="row task-row" :aria-current="openTask===t.task_id" @click="openTask = openTask===t.task_id ? '' : (t.task_id as string)"><small>{{ t.title }}</small>{{ state(t.state) }}{{ t.stop_reason ? ' · ' + t.stop_reason : '' }}<span class="spacer"></span><small>{{ (t.task_id as string).slice(-8) }}</small></button>
+        <p v-if="!tasks.length">暂无任务。在 CLI 中用 aip task create 开始。</p></div>
+      <TaskDetail v-if="openTask" :person="id" :task="openTask" @busy="busy=$event" @close="openTask=''" @changed="loadTasks" />
     </section>
   </div>
 </template>
@@ -149,6 +155,8 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 14px
 dt { color: #456459 } dd { margin: 0; overflow-wrap: anywhere }
 .prompt { white-space: pre-wrap; max-height: 7em; overflow: auto }
 .wrap { flex-wrap: wrap }
+.task-row { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 10px 6px; justify-content: flex-start }
+.task-row[aria-current=true] { background: var(--mint) }
 form.row input:not([type=file]) { flex: 1 1 160px; width: auto; min-width: 120px }
 form.row select { width: auto; flex: none }
 @media (max-width: 800px) { .steps { grid-template-columns: repeat(3, minmax(0,1fr)) } .pair { grid-template-columns: 1fr } .workshop { padding: 20px } }

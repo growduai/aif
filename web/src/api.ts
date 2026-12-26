@@ -16,6 +16,13 @@ export interface Capability {
   id: string; version: string; root: string; enabled: boolean; operations: string[]; entry: string | null
   permissions: string[]; granted: string[]; issues: string[]
 }
+export const stateLabel = (s: string) => ({ Running: '进行中', Paused: '已暂停', NeedsHuman: '待人工处理', ReviewRequired: '待审核', Completed: '已完成', Failed: '失败', Cancelled: '已取消' } as Record<string,string>)[s] || s
+export interface TaskDetail {
+  task: { task_id: string; title: string; goal: string; state: string; stop_reason: string | null
+    steps: { step_id: string; ordinal: number; kind: string; status: string; output_refs: unknown; verify_result: unknown }[] }
+  review: { revision: number; sha256: string; body: string; status: string; note: string | null } | null
+  actions: string[]
+}
 export interface Studio {
   steps: Record<string, Candidate>
   history: Record<string, { candidate: string; recipe?: { provider: string; model: string; prompt: string } }[]>
