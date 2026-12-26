@@ -49,6 +49,7 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 | GET | `people/{id}/productions`、`people/{id}/tasks` | 制作记录与任务列表 |
 | GET | `people/{id}/tasks/{tid}` | 任务步骤、校验结果、口播稿审阅版本和服务端算出的允许动作 `actions` |{nl}| POST | `people/{id}/tasks/{tid}/pause`、`cancel` | 运行中暂停；非终态取消 |{nl}| POST | `people/{id}/tasks/{tid}/accept` | 口播任务传 `{sha256}` 且必须等于当前待审稿；无口播稿的审核任务传 `{{}}` |{nl}| POST | `people/{id}/tasks/{tid}/return`、`revise` | `{{note}}` 退回待审稿；`{{body}}` 在退回后保存新一版待审稿 |{nl}| GET | `operations` | 已登记操作（能力、输入形态、平台、外部影响、是否审核）与本工作区是否可用 |
 | POST | `people/{id}/tasks/article` | multipart：`platform`、可选 `title`、多个 `file`；一篇 .md/.txt 加最多 20 张图，单文件 32 MiB，合计 128 MiB。保留原文件名 |
+| POST | `people/{id}/tasks/check` | `{source,step,index,platform,account,visibility,title?}`：从已完成任务的登记产物创建只读的分发检查任务，产物按摘要复核后暂存 |
 | GET | `people/{id}/tasks/{tid}/artifacts/{step}/{index}` | 按能力响应登记的路径与摘要复核后返回产物；预览以严格 CSP 和 sandbox 返回，其他类型作为下载 |
 | GET | `capabilities` | 已安装能力的版本、来源、入口、操作、权限、已授权项和缺失项 |
 | POST | `capabilities/{id}/enabled`、`capabilities/{id}/uninstall` | `{enabled}` 启停；卸载并清除授权记录 |
@@ -62,6 +63,7 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 2. 把单文件复制到空目录，用 `--workspace` 指向新的临时目录。检查首次加载与创建；中文输入、离线回声、刷新后续聊；窄屏不出现横向滚动。
 3. 发布人格、登记一张自有图片、保存版本、导出 `.aip` 并在原工作区导入。两张卡片 ID 不同，副本可查看已发布人格，不显示原会话。
 4. 本地测试服务模拟 Ollama `/api/chat`：检查请求含已发布人格、分块中文及末帧正文完整，检查失败不自动重发。无需真实密钥。让模拟回复包含标题、列表、表格、代码块以及 `<script>`、`javascript:` 链接、带 `onerror` 的外链图片、`<iframe>`、内联 `style`：页面应渲染前四项、移除后五项，不发起任何远端请求。
+9. 对已完成的图文任务点「分发前检查」，填账号引用：生成检查任务，`check_report` 顶部给出「暂不能发布：platform_limits」这样的人话摘要，下方是原始报告；任务详情切换时必须重新加载。
 8. 安装并启用 aid 后，在「制作」页选一篇 .md 和一张图新建图文任务：任务进入待审核，产物列出 article_bundle 与 preview，预览可在新窗口打开，下载得到 ZIP。移走图片再试，任务应失败并显示 ASSET_MISSING。
 7. 在 CLI 创建并运行一个带审核步骤的任务，在「制作」页点开任务：核对步骤与校验结果，接受后状态变为已完成且不再出现动作。口播任务的退回、修订、接受按同一入口验证。{nl}6. 在 CLI 安装一个能力后打开「能力管理」：核对来源、入口和操作，授予一项权限并启用，再撤销和禁用。移走能力目录后刷新，应显示缺失项且只能卸载。
 5. 在「制作」页依次导入 WAV、PNG、单行品牌名、PNG、MP4、MP4 并逐项确认，检查预览与首页计数；跳步导入应被拒绝。选回历史候选后再次确认，最后保存提交并在「版本」中看到记录。
