@@ -37,10 +37,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let host = listener.local_addr()?.to_string();
     let app = api::router(root.clone(), host.clone()).await?;
     let url = format!("http://{host}/");
-    println!(
-        "AIF · {}\n{url}\n按 Ctrl+C 退出",
-        root.canonicalize()?.display()
-    );
+    // Windows canonicalize 返回 \\?\ 前缀的 verbatim 路径，终端显示时去掉。
+    let shown = root.canonicalize()?.display().to_string();
+    let shown = shown
+        .strip_prefix(r"\\?\UNC\")
+        .map(|p| format!(r"\\{p}"))
+        .unwrap_or_else(|| shown.strip_prefix(r"\\?\").unwrap_or(&shown).to_string());
+    println!("AIF · {shown}\n{url}\n按 Ctrl+C 退出");
     if !options.no_open && webbrowser::open(&url).is_err() {
         eprintln!("请手动打开上方地址。");
     }

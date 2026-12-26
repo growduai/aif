@@ -6,15 +6,26 @@ export interface Detail {
   person: Person; base: string | null; persona: string | null; model: string | null
   commits: { commit_id: string; message: string; committed_at: string }[]
   assets: { id: string; kind: string; name: string | null; date: string }[]
+  studio: { confirmed: number; total: number }
+}
+export interface Candidate {
+  candidate: string | null; hash: string | null; confirmed: boolean; valid: boolean; imported?: boolean
+  sources?: Record<string, string>; recipe?: { provider: string; model: string; prompt: string; voice_id?: string | null }
+}
+export interface Studio {
+  steps: Record<string, Candidate>
+  history: Record<string, { candidate: string; recipe?: { provider: string; model: string; prompt: string } }[]>
+  confirmed: number; total: number; saved: unknown
+  providers: { id: string; provider: string; models: Record<string, string>; external?: boolean; issues?: string[] }[]
 }
 export interface Message { role: 'user' | 'assistant'; content: string }
 
 export async function request(path: string, body?: object): Promise<Response> {
-  const binary = body instanceof File
-  if (binary && body.size > 32 * 1024 * 1024) throw Error('文件不能超过 32 MiB。')
+  const binary = body instanceof File || body instanceof FormData
+  if (body instanceof File && body.size > 32 * 1024 * 1024) throw Error('文件不能超过 32 MiB。')
   const res = await fetch('/api/' + path, {
-    headers: { 'X-AIF': '1', 'Content-Type': binary ? 'application/octet-stream' : 'application/json' },
-    method: body ? 'POST' : 'GET', body: binary ? body : JSON.stringify(body),
+    headers: { 'X-AIF': '1', ...(body instanceof FormData ? {} : { 'Content-Type': binary ? 'application/octet-stream' : 'application/json' }) },
+    method: body ? 'POST' : 'GET', body: binary ? (body as File | FormData) : JSON.stringify(body),
   })
   if (!res.ok) {
     const data = await res.json().catch(() => null)

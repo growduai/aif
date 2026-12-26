@@ -20,6 +20,7 @@ use sqlx::SqlitePool;
 
 mod chat;
 mod files;
+mod studio;
 #[cfg(test)]
 mod tests;
 
@@ -33,7 +34,7 @@ type Shared = Arc<Workspace>;
 type Result<T> = std::result::Result<T, Error>;
 type Data = Result<Json<Value>>;
 
-struct Error(StatusCode, &'static str);
+struct Error(StatusCode, String);
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         (self.0, Json(json!({"error": self.1}))).into_response()
@@ -42,7 +43,9 @@ impl IntoResponse for Error {
 impl From<AipError> for Error {
     fn from(e: AipError) -> Self {
         match e {
-            AipError::Busy(_) => Error(StatusCode::CONFLICT, "工作区正在写入，请稍后再试。"),
+            AipError::Busy(_) => Error(StatusCode::CONFLICT, "工作区正在写入，请稍后再试。".into()),
+            // 库内 Usage 均为面向用户的校验提示，不含供应商原始错误。
+            AipError::Usage(s) => Error(StatusCode::BAD_REQUEST, s),
             AipError::PersonMissing(_) | AipError::ConversationMissing(_) => missing(),
             AipError::ConfigMissing(_) => invalid("模型配置不可用，请检查工作区配置。"),
             _ => {
@@ -50,17 +53,17 @@ impl From<AipError> for Error {
                 eprintln!("AIP: {}", e.code());
                 Error(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    "AIP 操作失败，请刷新核对工作区状态。",
+                    "AIP 操作失败，请刷新核对工作区状态。".into(),
                 )
             }
         }
     }
 }
 fn invalid(msg: &'static str) -> Error {
-    Error(StatusCode::BAD_REQUEST, msg)
+    Error(StatusCode::BAD_REQUEST, msg.into())
 }
 fn missing() -> Error {
-    Error(StatusCode::NOT_FOUND, "未找到数字人或会话。")
+    Error(StatusCode::NOT_FOUND, "未找到数字人或会话。".into())
 }
 fn text(s: &str, max: usize) -> Result<&str> {
     let s = s.trim();
@@ -117,6 +120,20 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         )
         .route("/api/people/{id}/messages/{cid}", get(chat::messages))
         .route("/api/people/{id}/chat", post(chat::turn))
+        .route("/api/people/{id}/studio", get(studio::overview))
+        .route(
+            "/api/people/{id}/studio/import",
+            post(studio::import).layer(upload_limit),
+        )
+        .route("/api/people/{id}/studio/select", post(studio::select))
+        .route("/api/people/{id}/studio/confirm", post(studio::confirm))
+        .route("/api/people/{id}/studio/save", post(studio::save))
+        .route(
+            "/api/people/{id}/studio/{role}/preview",
+            get(studio::preview),
+        )
+        .route("/api/people/{id}/productions", get(studio::productions))
+        .route("/api/people/{id}/tasks", get(studio::tasks))
         .fallback(get(static_file))
         .with_state(Arc::new(Workspace { root, pool }))
         .layer(middleware::from_fn_with_state(host, local_only)))
@@ -126,11 +143,11 @@ async fn local_only(State(host): State<String>, req: Request, next: Next) -> Res
     let headers = req.headers();
     let origin = format!("http://{host}");
     let api = req.uri().path().starts_with("/api/");
-    if !headers.get(header::HOST).is_some_and(|h| h == &host)
-        || headers.get(header::ORIGIN).is_some_and(|h| h != &origin)
-        || (api && !headers.get("x-aif").is_some_and(|h| h == "1"))
-        || (req.method() == Method::POST && !headers.contains_key(header::ORIGIN))
-    {
+    let host_ok = headers.get(header::HOST).is_some_and(|h| h == &host);
+    let origin_ok = headers.get(header::ORIGIN).is_none_or(|h| h == &origin);
+    let marker_ok = !api || headers.get("x-aif").is_some_and(|h| h == "1");
+    let post_ok = req.method() != Method::POST || headers.contains_key(header::ORIGIN);
+    if !(host_ok && origin_ok && marker_ok && post_ok) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let mut response = next.run(req).await;
@@ -218,7 +235,8 @@ async fn detail(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
     let content = app::persona::published_content(&ws.pool, &ws.root, &id).await?;
     Ok(Json(
         json!({"person":p,"base":base,"persona":content,"commits":commits,"assets":assets,
-        "model":app::presentation::chat_profile(&ws.pool,&id).await?}),
+        "model":app::presentation::chat_profile(&ws.pool,&id).await?,
+        "studio":{"confirmed":studio::confirmed(&ws,&id,&p).await?,"total":aip::app::studio::STEPS.len()}}),
     ))
 }
 
@@ -237,7 +255,7 @@ async fn publish(
     if revision(&ws, &id).await? != input.base {
         return Err(Error(
             StatusCode::CONFLICT,
-            "人格已在其他窗口更新，请复制你的编辑并刷新核对。",
+            "人格已在其他窗口更新，请复制你的编辑并刷新核对。".into(),
         ));
     }
     let rid = app::persona::edit(&ws.pool, &ws.root, &id, text(&input.content, 32000)?).await?;

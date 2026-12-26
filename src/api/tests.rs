@@ -183,3 +183,113 @@ async fn model_settings_are_create_only_and_private() {
         json!([{"id":"demo","model":"example","provider":"openai-compatible"}])
     );
 }
+
+fn multipart(fields: &[(&str, &str, &[u8])]) -> Vec<u8> {
+    let boundary = "aif-test-boundary";
+    let mut body = vec![];
+    for (name, kind, bytes) in fields {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"").as_bytes(),
+        );
+        if *kind != "json" {
+            body.extend_from_slice(format!("; filename=\"{name}.bin\"").as_bytes());
+        }
+        body.extend_from_slice(format!("\r\nContent-Type: {kind}\r\n\r\n").as_bytes());
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    body
+}
+fn fake(role: &str) -> Vec<u8> {
+    match role {
+        "voice" => b"RIFF$\0\0\0WAVEfmt ".to_vec(),
+        "brand" => "AIP 学堂".as_bytes().to_vec(),
+        "portrait" | "logo" => b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec(),
+        _ => b"\0\0\0\x18ftypmp42\0\0\0\0".to_vec(),
+    }
+}
+#[tokio::test]
+async fn studio_import_confirm_save_and_preview() {
+    let (_root, app) = setup().await;
+    let base = person(&app).await;
+    let before = json_call(&app, &base, Value::Null).await;
+    assert_eq!(before["studio"]["confirmed"], 0);
+    assert_eq!(before["studio"]["total"], 6);
+    for role in ["voice", "portrait", "brand", "logo", "intro", "outro"] {
+        // 跳步导入被拒绝
+        let recipe = json!({"role": role, "provider": "local", "model": "import", "prompt": "测试", "voice_id": "zh"});
+        let body = multipart(&[
+            ("recipe", "application/json", recipe.to_string().as_bytes()),
+            ("file", "application/octet-stream", &fake(role)),
+        ]);
+        let req = Request::builder()
+            .uri(format!("{base}/studio/import"))
+            .method("POST")
+            .header("host", HOST)
+            .header("origin", format!("http://{HOST}"))
+            .header("x-aif", "1")
+            .header(
+                "content-type",
+                "multipart/form-data; boundary=aif-test-boundary",
+            )
+            .body(Body::from(body))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let res = to_bytes(res.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec();
+        let state: Value = serde_json::from_slice(&res).unwrap();
+        let candidate = state["steps"][role]["candidate"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(state["steps"][role]["valid"], false);
+        let preview = call(
+            &app,
+            &format!("{base}/studio/{role}/preview?candidate={candidate}"),
+            None,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(preview, fake(role));
+        json_call(
+            &app,
+            &format!("{base}/studio/confirm"),
+            json!({"role": role, "candidate": candidate}),
+        )
+        .await;
+    }
+    // 候选编号不合法
+    call(
+        &app,
+        &format!("{base}/studio/confirm"),
+        Some(br#"{"role":"voice","candidate":"../x"}"#.to_vec()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let after = json_call(&app, &base, Value::Null).await;
+    assert_eq!(after["studio"]["confirmed"], 6);
+    let saved = json_call(
+        &app,
+        &format!("{base}/studio/save"),
+        json!({"message": "素材包"}),
+    )
+    .await;
+    assert!(
+        saved["saved"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("sha256:")),
+        "{saved}"
+    );
+    let committed = json_call(&app, &base, Value::Null).await;
+    assert!(
+        committed["commits"][0]["message"] == "素材包",
+        "{committed}"
+    );
+    let tasks = json_call(&app, &format!("{base}/tasks"), Value::Null).await;
+    assert!(tasks.is_array());
+    json_call(&app, &format!("{base}/productions"), Value::Null).await;
+}

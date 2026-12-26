@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 aip = { path = "../aip" }
 async-trait = "0.1"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"
 include_dir = "0.7"

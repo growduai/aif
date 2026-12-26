@@ -5,7 +5,7 @@ use std::io::{Cursor, Read};
 fn io_error(_: std::io::Error) -> Error {
     Error(
         StatusCode::INTERNAL_SERVER_ERROR,
-        "临时文件操作失败，请检查磁盘空间。",
+        "临时文件操作失败，请检查磁盘空间。".into(),
     )
 }
 

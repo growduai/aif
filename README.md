@@ -16,11 +16,11 @@ aif --workspace ./my-people --port 39001 --no-open
 - 在「我的数字人」新建人物，或选择示例预填名字与简介。示例不会自动创建数据。简介仅供辨认；在「人格」页发布内容后才进入对话上下文。
 - 未配置模型时可用**离线回声**验证操作，它只重复输入。要获得智能回复，在「模型设置」中添加已运行的 Ollama 服务或 OpenAI 兼容端点，再新建对话并选择配置。配置只新增、不覆盖。模型服务及模型权重不随程序分发。
 - AIP 可能在工作区中明文存储模型密钥，请保护该目录及备份。远程模型会收到对话和相关上下文；本机 Web 服务不等于离线推理。切换对话前确认所选模型。
-- 「素材」支持登记图片、音频、视频，不等于绑定、训练或生成媒体。「版本」可保存当前分支快照、查看最近 50 条首父记录并导出最新已保存的 `.aip`。交换包不是完整工作区备份。请只导入可信包；同 ID 导入创建新副本。上传限制为单文件 32 MiB，导入包声明的解压总量最多 128 MiB。
+- 「素材」支持登记图片、音频、视频，不等于绑定、训练或生成媒体。「制作」页是素材工作室：按声音、形象、品牌名、标识、片头、片尾的顺序预览并确认候选，可导入本地文件、选回历史候选，六项都有效后保存人物提交。替换上游素材后，引用它的环节需要重新确认。远程生成、片头片尾合成和制作任务仍在 CLI 中执行，页面只展示制作记录和任务状态。「版本」可保存当前分支快照、查看最近 50 条首父记录并导出最新已保存的 `.aip`。交换包不是完整工作区备份。请只导入可信包；同 ID 导入创建新副本。上传限制为单文件 32 MiB，导入包声明的解压总量最多 128 MiB。
 
 ## 源码构建
 
-将 `aif` 和 `aip` 两仓置于同一父目录。使用当前 Rust stable（Windows 文件锁需 Rust 1.89+）、系统 C 编译工具链、Node.js 22 LTS 和 npm。以下命令在 `aif` 根目录执行：
+将 `aif` 和 `aip` 两仓置于同一父目录。使用 Rust 1.89+、系统 C 编译工具链、Node.js 22 LTS 和 npm。以下命令在 `aif` 根目录执行：
 
 ```sh
 npm --prefix web ci
@@ -29,7 +29,9 @@ cargo build --release --locked
 ./target/release/aif --workspace ./target/demo
 ```
 
-Windows 使用 `target\release\aif.exe`。修改 Web 代码后需重新执行前端构建和 Cargo 构建。分发只需复制 `target/release/aif` 或 `aif.exe`。目前仅在 Linux x86_64 做过运行验证；macOS 和 Windows 需分别原生构建并执行下述验证，不提供已验证安装包。
+Windows 使用 `target\release\aif.exe`。修改 Web 代码后需重新执行前端构建和 Cargo 构建。分发只需复制 `target/release/aif` 或 `aif.exe`。Linux x86_64 与 Windows x86_64 已通过下述自动检查和浏览器验收；macOS 需分别原生构建并执行下述验证，不提供已验证安装包。
+
+Windows 需要 Rust MSVC 工具链加 Visual Studio Build Tools（含 `link.exe`），或 `x86_64-pc-windows-gnu` 工具链加 MinGW-w64 GCC（例如 w64devkit）。没有 `link.exe` 时可用 `rustup default stable-x86_64-pc-windows-gnu` 并把 GCC 的 `bin` 目录放到 PATH 前面。工作区写锁在 Windows 使用 `LockFileEx`，进程退出自动释放。
 
 ```sh
 cargo fmt --check

@@ -57,7 +57,10 @@ pub(super) async fn model(State(ws): State<Shared>, Json(input): Json<Profile>) 
         .iter()
         .any(|p| p.id == input.id)
     {
-        return Err(Error(StatusCode::CONFLICT, "配置名已存在，请换一个名称。"));
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "配置名已存在，请换一个名称。".into(),
+        ));
     }
     let endpoint = text(&input.endpoint, 2048)?.trim_end_matches('/');
     let uri = endpoint
