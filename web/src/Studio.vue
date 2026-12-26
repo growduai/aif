@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { ArrowUp, BookUser, Box, Clapperboard, Download, GitBranch, History, Images, MessageCircle, Plus, Upload } from 'lucide-vue-next'
 import { api, date, explain, portrait, request, stream, type Detail, type Home, type Message, type Person } from './api'
 import Workshop from './Workshop.vue'
+import { render } from './render'
 
 const props = defineProps<{ home: Home; person: Person; reload: () => Promise<void> }>()
 const emit = defineEmits<{ busy: [value: boolean]; models: [] }>()
@@ -138,7 +139,8 @@ function download() {
             </div>
             <div v-for="(msg,index) in messages" :key="index" class="message" :class="msg.role">
               <img v-if="msg.role==='assistant'" :src="image" :alt="person.display_name">
-              <div>{{ msg.content || (busy ? '正在回复…' : '（空消息）') }}</div>
+              <div v-if="msg.role==='assistant'" class="markdown" v-html="render(msg.content) || (busy ? '正在回复…' : '（空消息）')"></div>
+              <div v-else>{{ msg.content }}</div>
             </div>
           </div>
           <div class="composer">
