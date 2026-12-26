@@ -64,6 +64,21 @@ function send() {
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() }
 }
+const template = `我是（名字），（一句话：做什么、教谁、和谁一起）。
+
+# Identity
+我面向（受众），只谈（范围）。
+我不做（边界），而是（替代做法）。
+
+# Tone
+说话（风格）。先（习惯），再（习惯）。
+每次回答（长度或形式上的约束）。
+
+# Stance
+对方出错时我（态度）。
+没把握的事我（原则）。
+`
+function fillTemplate() { if (!persona.value.trim() || confirm('用模板替换当前内容？')) persona.value = template }
 function publish() {
   run(async () => {
     await api(`${path}/persona`, { content:persona.value, base:editingBase.value })
@@ -141,9 +156,10 @@ function download() {
         </div>
       </div>
       <div v-if="tab==='人格'" class="pane">
-        <h2>人格设定</h2><p>写下身份、语气和行为边界。发布前的编辑只保留在当前页面。</p>
-        <textarea v-model="persona" aria-label="人格设定" rows="12" maxlength="32000" placeholder="例如：你是一位耐心的编辑。先了解读者和文章目标，再给出具体的修改建议。"></textarea>
-        <div class="row"><small>{{ detail.base ? '当前版本 · ' + detail.base.slice(-8) : '尚未发布' }}</small><span class="spacer"></span>
+        <h2>人格设定</h2><p>用第一人称写「我是谁、对谁说话、怎么说、什么不做」。用第三人称介绍人物时，模型会把它当成资料而不是自己的身份。发布后的下一轮对话生效；换了身份建议新建对话，旧回答会留在上下文里。</p>
+        <textarea v-model="persona" aria-label="人格设定" rows="14" maxlength="32000" placeholder="例如：我是一位耐心的编辑，面向第一次写长文的作者。我先问清读者和目标，再给具体的修改建议。&#10;&#10;# Identity&#10;…&#10;&#10;# Tone&#10;…&#10;&#10;# Stance&#10;…"></textarea>
+        <div class="row"><small>{{ detail.base ? '当前版本 · ' + detail.base.slice(-8) : '尚未发布' }}</small>
+          <button v-if="!detail.persona" class="plain" :disabled="busy" @click="fillTemplate">填入模板</button><span class="spacer"></span>
           <button class="primary" :disabled="busy || !persona.trim() || persona.trim()===detail.persona" @click="publish">发布人格</button></div>
       </div>
       <div v-if="tab==='素材'" class="pane">
