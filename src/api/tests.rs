@@ -293,3 +293,69 @@ async fn studio_import_confirm_save_and_preview() {
     assert!(tasks.is_array());
     json_call(&app, &format!("{base}/productions"), Value::Null).await;
 }
+
+#[tokio::test]
+async fn capability_management_reports_issues_and_toggles() {
+    let (root, app) = setup().await;
+    let list = "/api/capabilities";
+    assert_eq!(json_call(&app, list, Value::Null).await, json!([]));
+    let pool = app::open_workspace(root.path()).await.unwrap();
+    let ext = root.path().join("extensions");
+    std::fs::create_dir_all(ext.join("lesson/bin")).unwrap();
+    std::fs::write(ext.join("lesson/bin/fixture"), "echo").unwrap();
+    std::fs::write(
+        ext.join("lesson/capability.toml"),
+        "id=\"lesson\"\nversion=\"0.1.0\"\nprotocol=1\nentry=\"bin/fixture\"\noperations=[\"document.propose\"]\npermissions=[\"input.read\",\"output.write\"]\n",
+    )
+    .unwrap();
+    let cap = app::capability::load(&ext.join("lesson")).unwrap();
+    app::capability::install(&pool, &cap).await.unwrap();
+    let rows = json_call(&app, list, Value::Null).await;
+    assert_eq!(rows[0]["id"], "lesson");
+    assert_eq!(rows[0]["issues"], json!([]), "{rows}");
+    assert_eq!(rows[0]["enabled"], false);
+    assert_eq!(rows[0]["operations"], json!(["document.propose"]));
+    // 未声明的权限不能授予
+    call(
+        &app,
+        "/api/capabilities/lesson/grant",
+        Some(br#"{"permission":"account.delete"}"#.to_vec()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let rows = json_call(
+        &app,
+        "/api/capabilities/lesson/grant",
+        json!({"permission":"input.read"}),
+    )
+    .await;
+    assert_eq!(rows[0]["granted"], json!(["input.read"]));
+    let rows = json_call(
+        &app,
+        "/api/capabilities/lesson/enabled",
+        json!({"enabled":true}),
+    )
+    .await;
+    assert_eq!(rows[0]["enabled"], true);
+    let rows = json_call(
+        &app,
+        "/api/capabilities/lesson/revoke",
+        json!({"permission":"input.read"}),
+    )
+    .await;
+    assert_eq!(rows[0]["granted"], json!([]));
+    // 目录被移走：报告缺失项而不是整体失败，且仍可卸载
+    std::fs::rename(ext.join("lesson"), ext.join("moved")).unwrap();
+    let rows = json_call(&app, list, Value::Null).await;
+    assert!(!rows[0]["issues"].as_array().unwrap().is_empty(), "{rows}");
+    let rows = json_call(&app, "/api/capabilities/lesson/uninstall", json!({})).await;
+    assert_eq!(rows, json!([]));
+    call(
+        &app,
+        "/api/capabilities/lesson/uninstall",
+        Some(b"{}".to_vec()),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    pool.close().await;
+}

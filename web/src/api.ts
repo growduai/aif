@@ -12,6 +12,10 @@ export interface Candidate {
   candidate: string | null; hash: string | null; confirmed: boolean; valid: boolean; imported?: boolean
   sources?: Record<string, string>; recipe?: { provider: string; model: string; prompt: string; voice_id?: string | null }
 }
+export interface Capability {
+  id: string; version: string; root: string; enabled: boolean; operations: string[]; entry: string | null
+  permissions: string[]; granted: string[]; issues: string[]
+}
 export interface Studio {
   steps: Record<string, Candidate>
   history: Record<string, { candidate: string; recipe?: { provider: string; model: string; prompt: string } }[]>

@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ArrowUpRight, Box, ChevronLeft, CirclePlus, FolderOpen, MessageCircle, Plus, Search, SlidersHorizontal, Upload, X } from 'lucide-vue-next'
+import { ArrowUpRight, Box, ChevronLeft, CirclePlus, FolderOpen, MessageCircle, Plus, Puzzle, Search, SlidersHorizontal, Upload, X } from 'lucide-vue-next'
 import { api, date, explain, portrait, type Home, type Person } from './api'
 import Studio from './Studio.vue'
+import Capabilities from './Capabilities.vue'
 import mark from '../art/mark.svg'
 import one from '../art/1.svg'
 import two from '../art/2.svg'
 import three from '../art/3.svg'
 
 const home = ref<Home>()
-const selected = ref('')
+const selected = ref(''), page = ref('')
 const active = computed(() => home.value?.people.find(p => p.person_id === selected.value))
 const filter = ref('')
 const people = computed(() => home.value?.people.filter(p =>
@@ -31,7 +32,7 @@ function open(kind: keyof typeof titles, preset?: string[]) {
 }
 async function load() { home.value = await api<Home>('home') }
 onMounted(() => load().catch(e => error.value = explain(e)))
-function enter(id: string) { selected.value = id; error.value = ''; filter.value = '' }
+function enter(id: string) { selected.value = id; page.value = ''; error.value = ''; filter.value = '' }
 async function submit() {
   if (busy.value) return
   busy.value = true; error.value = ''
@@ -54,16 +55,19 @@ function sessions(id: string) { return home.value!.sessions.filter(c => c.person
   <header><div class="wrap bar">
     <button class="brand" :disabled="busy" @click="enter('')"><img :src="mark" alt="">AIF</button>
     <span class="divider"></span>
-    <button v-if="active" class="plain" :disabled="busy" @click="enter('')"><ChevronLeft/> 我的数字人</button>
+    <button v-if="active && page!=='capabilities'" class="plain" :disabled="busy" @click="enter('')"><ChevronLeft/> 我的数字人</button>
+    <button v-if="page==='capabilities'" class="plain" :disabled="busy" @click="page=''"><ChevronLeft/> 返回</button>
     <span v-else class="caption">数字人工作台</span>
     <span class="spacer"></span>
     <span class="workspace" v-if="home"><i></i> 本机 · {{ home.workspace }}</span>
+    <button class="plain" :disabled="busy || !home" @click="page='capabilities'; error=''"><Puzzle/> 能力管理</button>
     <button class="plain" :disabled="busy || !home" @click="open('models')"><SlidersHorizontal/> 模型设置</button>
   </div></header>
   <main class="wrap">
     <p role="alert" v-if="error && !mode">{{ error }}</p>
     <p v-if="!home && !error">正在打开工作区…</p>
-    <Studio v-if="active && home" :key="selected" :home="home" :person="active" :reload="load" @busy="busy=$event" @models="open('models')" />
+    <Capabilities v-if="page==='capabilities' && home" @back="page=''" />
+    <Studio v-else-if="active && home" :key="selected" :home="home" :person="active" :reload="load" @busy="busy=$event" @models="open('models')" />
     <section v-else-if="home" class="library">
       <div class="row heading">
         <h1>我的数字人</h1><span class="spacer"></span>

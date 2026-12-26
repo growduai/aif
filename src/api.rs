@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
+mod capabilities;
 mod chat;
 mod files;
 mod studio;
@@ -107,6 +108,17 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
     let upload_limit = DefaultBodyLimit::max(32 * 1024 * 1024);
     Ok(Router::new()
         .route("/api/home", get(home))
+        .route("/api/capabilities", get(capabilities::get))
+        .route(
+            "/api/capabilities/{id}/enabled",
+            post(capabilities::set_enabled),
+        )
+        .route("/api/capabilities/{id}/grant", post(capabilities::grant))
+        .route("/api/capabilities/{id}/revoke", post(capabilities::revoke))
+        .route(
+            "/api/capabilities/{id}/uninstall",
+            post(capabilities::uninstall),
+        )
         .route("/api/models", post(chat::model))
         .route("/api/people", post(create))
         .route("/api/import", post(files::import).layer(upload_limit))
