@@ -23,6 +23,7 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 - `src/api/chat.rs` 调用 AIP 的模型适配器、会话服务和 `app::chat::chat_turn`。新会话默认选择人物绑定的配置或 mock，用户可显式选择。续聊固定会话所属人物和模型；不按显示名解析。单次模型调用最长 180 秒，超时交给 AIP 处理，不自动重试。
 - `src/api/studio.rs` 是 CLI `aip presentation studio` 和向导的 Web 入口，每个写操作都直接调用 `app::studio::run` 的同一个 `Action`，不在 Web 层复制确认、引用校验或保存逻辑。候选内容只按对象哈希读取。制作记录和任务列表只读。不接受服务器文件路径。文件经进程私有临时目录交给库。素材原名仅作为备注；持久数据由 AIP 对象库保存。人物包检查体积、目录结构和 ID 后由 `app::exchange` 校验、导入或导出。导出的是分支头，不包含未提交内容、对话、密钥或独立登记素材。导入不等同于完整历史还原。
 
+- `src/api/tasks.rs` 的图文任务直接调用 `app::adapt::create_article_task`：库负责声明输入摘要、暂存文件、调用 aid 和审核门，AIF 只收集用户选择的文件。产物只按任务步骤登记的路径读取并复核摘要。
 - `src/api/tasks.rs` 调用 `app::task` 的 show、pause、cancel、accept_checked 和 `app::script_review::review`。页面只渲染 `actions` 里列出的按钮，动作后返回同一份详情，状态变化以服务端为准。{nl}- `src/api/capabilities.rs` 直接调用 `app::capability` 的启停、授权、撤销、卸载和只读报告 `report`。报告由库逐项容错生成，AIF 不写 SQL。
 - `src/api/files.rs` 只接收用户选择的字节，不接受服务器文件路径。文件经进程私有临时目录交给库。素材原名仅作为备注；持久数据由 AIP 对象库保存。人物包检查体积、目录结构和 ID 后由 `app::exchange` 校验、导入或导出。导出的是分支头，不包含未提交内容、对话、密钥或独立登记素材。导入不等同于完整历史还原。
 
@@ -46,7 +47,10 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 | POST | `people/{id}/studio/select`、`people/{id}/studio/confirm` | `{role,candidate}` 选回历史候选或确认当前候选 |
 | POST | `people/{id}/studio/save` | `{message}` 六项有效后保存人物提交 |
 | GET | `people/{id}/productions`、`people/{id}/tasks` | 制作记录与任务列表 |
-| GET | `people/{id}/tasks/{tid}` | 任务步骤、校验结果、口播稿审阅版本和服务端算出的允许动作 `actions` |{nl}| POST | `people/{id}/tasks/{tid}/pause`、`cancel` | 运行中暂停；非终态取消 |{nl}| POST | `people/{id}/tasks/{tid}/accept` | 口播任务传 `{sha256}` 且必须等于当前待审稿；无口播稿的审核任务传 `{{}}` |{nl}| POST | `people/{id}/tasks/{tid}/return`、`revise` | `{{note}}` 退回待审稿；`{{body}}` 在退回后保存新一版待审稿 |{nl}| GET | `capabilities` | 已安装能力的版本、来源、入口、操作、权限、已授权项和缺失项 |
+| GET | `people/{id}/tasks/{tid}` | 任务步骤、校验结果、口播稿审阅版本和服务端算出的允许动作 `actions` |{nl}| POST | `people/{id}/tasks/{tid}/pause`、`cancel` | 运行中暂停；非终态取消 |{nl}| POST | `people/{id}/tasks/{tid}/accept` | 口播任务传 `{sha256}` 且必须等于当前待审稿；无口播稿的审核任务传 `{{}}` |{nl}| POST | `people/{id}/tasks/{tid}/return`、`revise` | `{{note}}` 退回待审稿；`{{body}}` 在退回后保存新一版待审稿 |{nl}| GET | `operations` | 已登记操作（能力、输入形态、平台、外部影响、是否审核）与本工作区是否可用 |
+| POST | `people/{id}/tasks/article` | multipart：`platform`、可选 `title`、多个 `file`；一篇 .md/.txt 加最多 20 张图，单文件 32 MiB，合计 128 MiB。保留原文件名 |
+| GET | `people/{id}/tasks/{tid}/artifacts/{step}/{index}` | 按能力响应登记的路径与摘要复核后返回产物；预览以严格 CSP 和 sandbox 返回，其他类型作为下载 |
+| GET | `capabilities` | 已安装能力的版本、来源、入口、操作、权限、已授权项和缺失项 |
 | POST | `capabilities/{id}/enabled`、`capabilities/{id}/uninstall` | `{enabled}` 启停；卸载并清除授权记录 |
 | POST | `capabilities/{id}/grant`、`capabilities/{id}/revoke` | `{permission}` 只能授予清单声明的权限 |
 
@@ -58,6 +62,7 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 2. 把单文件复制到空目录，用 `--workspace` 指向新的临时目录。检查首次加载与创建；中文输入、离线回声、刷新后续聊；窄屏不出现横向滚动。
 3. 发布人格、登记一张自有图片、保存版本、导出 `.aip` 并在原工作区导入。两张卡片 ID 不同，副本可查看已发布人格，不显示原会话。
 4. 本地测试服务模拟 Ollama `/api/chat`：检查请求含已发布人格、分块中文及末帧正文完整，检查失败不自动重发。无需真实密钥。让模拟回复包含标题、列表、表格、代码块以及 `<script>`、`javascript:` 链接、带 `onerror` 的外链图片、`<iframe>`、内联 `style`：页面应渲染前四项、移除后五项，不发起任何远端请求。
+8. 安装并启用 aid 后，在「制作」页选一篇 .md 和一张图新建图文任务：任务进入待审核，产物列出 article_bundle 与 preview，预览可在新窗口打开，下载得到 ZIP。移走图片再试，任务应失败并显示 ASSET_MISSING。
 7. 在 CLI 创建并运行一个带审核步骤的任务，在「制作」页点开任务：核对步骤与校验结果，接受后状态变为已完成且不再出现动作。口播任务的退回、修订、接受按同一入口验证。{nl}6. 在 CLI 安装一个能力后打开「能力管理」：核对来源、入口和操作，授予一项权限并启用，再撤销和禁用。移走能力目录后刷新，应显示缺失项且只能卸载。
 5. 在「制作」页依次导入 WAV、PNG、单行品牌名、PNG、MP4、MP4 并逐项确认，检查预览与首页计数；跳步导入应被拒绝。选回历史候选后再次确认，最后保存提交并在「版本」中看到记录。
 

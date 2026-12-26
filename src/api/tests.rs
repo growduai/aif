@@ -456,3 +456,63 @@ async fn task_review_flow_without_script() {
     .await;
     pool.close().await;
 }
+
+#[tokio::test]
+async fn operations_registry_and_article_task_validation() {
+    let (_root, app) = setup().await;
+    let ops = json_call(&app, "/api/operations", Value::Null).await;
+    let ops = ops.as_array().unwrap();
+    assert_eq!(ops.len(), 4, "{ops:?}");
+    let adapt = ops
+        .iter()
+        .find(|o| o["operation"] == "article.adapt")
+        .unwrap();
+    assert_eq!(adapt["platforms"], json!(["wechat"]));
+    assert_eq!(adapt["installed"], false);
+    assert!(ops
+        .iter()
+        .any(|o| o["operation"] == "publish.submit" && o["external"] == "publish"));
+    let base = person(&app).await;
+    // 多部分表单：平台不受支持 → 400；没有文档 → 400
+    let body = |fields: &[(&str, &str, &[u8])]| {
+        let mut body = vec![];
+        for (name, kind, bytes) in fields {
+            body.extend_from_slice(
+                format!("--b\r\nContent-Disposition: form-data; name=\"{name}\"\r\nContent-Type: {kind}\r\n\r\n").as_bytes(),
+            );
+            body.extend_from_slice(bytes);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(b"--b--\r\n");
+        body
+    };
+    async fn send(app: &Router, base: &str, body: Vec<u8>) -> StatusCode {
+        let req = Request::builder()
+            .uri(format!("{base}/tasks/article"))
+            .method("POST")
+            .header("host", HOST)
+            .header("origin", format!("http://{HOST}"))
+            .header("x-aif", "1")
+            .header("content-type", "multipart/form-data; boundary=b")
+            .body(Body::from(body))
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap().status()
+    }
+    let bad = body(&[
+        ("platform", "text/plain", b"toutiao"),
+        ("file", "text/markdown", b"# t\n"),
+    ]);
+    assert_eq!(send(&app, &base, bad).await, StatusCode::BAD_REQUEST);
+    let no_doc = body(&[
+        ("platform", "text/plain", b"wechat"),
+        ("file", "image/png", b"\x89PNG"),
+    ]);
+    assert_eq!(send(&app, &base, no_doc).await, StatusCode::BAD_REQUEST);
+    call(
+        &app,
+        &format!("{base}/tasks/missing/artifacts/s/0"),
+        None,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+}
