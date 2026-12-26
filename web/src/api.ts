@@ -17,11 +17,17 @@ export interface Capability {
   permissions: string[]; granted: string[]; issues: string[]
 }
 export const stateLabel = (s: string) => ({ Running: '进行中', Paused: '已暂停', NeedsHuman: '待人工处理', ReviewRequired: '待审核', Completed: '已完成', Failed: '失败', Cancelled: '已取消' } as Record<string,string>)[s] || s
+export interface Operation {
+  capability: string; operation: string; title: string; description: string; input_kinds: string[]; platforms: string[]
+  external: string; review: boolean; installed: boolean; ready: boolean
+}
+export interface Artifact { step: string; index: number; kind: string; path: string; sha256: string }
 export interface TaskDetail {
   task: { task_id: string; title: string; goal: string; state: string; stop_reason: string | null
     steps: { step_id: string; ordinal: number; kind: string; status: string; output_refs: unknown; verify_result: unknown }[] }
   review: { revision: number; sha256: string; body: string; status: string; note: string | null } | null
   actions: string[]
+  artifacts: Artifact[]
 }
 export interface Studio {
   steps: Record<string, Candidate>

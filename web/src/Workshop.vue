@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, History, Upload } from 'lucide-vue-next'
-import { date, explain, request, type Detail, type Person, type Studio } from './api'
+import { date, explain, request, type Detail, type Operation, type Person, type Studio, type TaskDetail as TaskDetailData } from './api'
 import TaskDetail from './TaskDetail.vue'
 
 const props = defineProps<{ person: Person; detail: Detail; reload: () => Promise<void> }>()
@@ -12,6 +12,8 @@ type Role = keyof typeof labels
 const role = ref<Role>('voice'), url = ref(''), productions = ref<Record<string,string>[]>([]), tasks = ref<Record<string,unknown>[]>([])
 const provider = ref(''), model = ref(''), voice = ref(''), prompt = ref(''), file = ref<File>(), pick = ref<HTMLInputElement>()
 const note = ref(''), importRole = ref<Role>('voice'), openTask = ref('')
+const ops = ref<Operation[]>([]), articleTitle = ref(''), articleFiles = ref<FileList>(), articlePick = ref<HTMLInputElement>()
+const articleOp = computed(() => ops.value.find(o => o.capability === 'aid' && o.operation === 'article.adapt'))
 const labels = { voice: '声音', portrait: '形象', brand: '品牌名', logo: '标识', intro: '片头', outro: '片尾' }
 const channel: Record<string,string> = { brand: 'chat', voice: 'tts', portrait: 'image', logo: 'image', intro: 'video', outro: 'video' }
 const accept: Record<Role,string> = { voice: '.wav,.mp3', portrait: '.png', brand: '.txt', logo: '.png', intro: '.mp4', outro: '.mp4' }
@@ -30,6 +32,7 @@ async function loadTasks() {
 }
 async function load() {
   data.value = await (await request(`${path}/studio`)).json()
+  ops.value = await (await request('operations')).json()
   productions.value = await (await request(`${path}/productions`)).json()
   tasks.value = await (await request(`${path}/tasks`)).json()
 }
@@ -70,6 +73,22 @@ function importCandidate() {
     notice.value = `已导入${labels[role.value]}候选，请预览后确认。`
   })
 }
+function createArticle() {
+  const files = articleFiles.value
+  const platform = articleOp.value?.platforms[0]
+  if (!files?.length || !platform) return
+  run(async () => {
+    const form = new FormData()
+    form.append('platform', platform)
+    if (articleTitle.value.trim()) form.append('title', articleTitle.value.trim())
+    for (const f of files) form.append('file', f)
+    const task = await (await request(`${path}/tasks/article`, form)).json() as TaskDetailData
+    articleTitle.value = ''; articleFiles.value = undefined
+    if (articlePick.value) articlePick.value.value = ''
+    await loadTasks(); openTask.value = task.task.task_id; notice.value = '图文任务已创建并运行。'
+  })
+}
+function onArticlePick(e: Event) { articleFiles.value = (e.target as HTMLInputElement).files ?? undefined }
 function save() {
   run(async () => { await apply(`${path}/studio/save`, { message: note.value }); note.value = ''; notice.value = '已保存人物提交。' })
 }
@@ -130,6 +149,16 @@ function state(s: unknown) { return states[s as string] || s }
       <div class="list"><div v-for="p in productions" :key="p.production_id" class="row"><small>{{ p.title }}</small>{{ p.stage }} · {{ p.status }}<span class="spacer"></span><small>{{ date(p.updated_at) }}</small></div>
         <p v-if="!productions.length">暂无制作记录。在 CLI 中用 aip production create 开始。</p></div>
       <h3>任务</h3>
+      <form v-if="articleOp" class="row wrap article" @submit.prevent="createArticle">
+        <template v-if="articleOp.ready">
+          <input aria-label="图文标题" v-model="articleTitle" maxlength="200" placeholder="标题，留空用文档一级标题">
+          <input hidden ref="articlePick" type="file" multiple accept=".md,.txt,.png,.jpg,.jpeg,.gif,.webp" @change="onArticlePick">
+          <button type="button" @click="articlePick?.click()"><Upload/> {{ articleFiles?.length ? `已选 ${articleFiles.length} 个文件` : '选文档和图片' }}</button>
+          <button class="primary" :disabled="busy || !articleFiles?.length">新建图文任务</button>
+          <small>一篇 .md 或 .txt，可带最多 20 张图。生成的图文包和预览会作为产物出现，等待审核。</small>
+        </template>
+        <small v-else>图文任务需要先安装并启用 aid 能力：aip capability install &lt;aid 目录&gt;。{{ articleOp.installed ? '已安装但未启用或有问题，见「能力管理」。' : '' }}</small>
+      </form>
       <div class="list"><button v-for="t in tasks" :key="t.task_id as string" class="row task-row" :aria-current="openTask===t.task_id" @click="openTask = openTask===t.task_id ? '' : (t.task_id as string)"><small>{{ t.title }}</small>{{ state(t.state) }}{{ t.stop_reason ? ' · ' + t.stop_reason : '' }}<span class="spacer"></span><small>{{ (t.task_id as string).slice(-8) }}</small></button>
         <p v-if="!tasks.length">暂无任务。在 CLI 中用 aip task create 开始。</p></div>
       <TaskDetail v-if="openTask" :person="id" :task="openTask" @busy="busy=$event" @close="openTask=''" @changed="loadTasks" />
@@ -157,6 +186,10 @@ dt { color: #456459 } dd { margin: 0; overflow-wrap: anywhere }
 .wrap { flex-wrap: wrap }
 .task-row { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 10px 6px; justify-content: flex-start }
 .task-row[aria-current=true] { background: var(--mint) }
+.article { margin: 0 0 12px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 12px }
+.article input:not([type=file]) { flex: 1 1 200px; width: auto; min-width: 0 }
+.article button { flex: none }
+.article small { flex-basis: 100%; color: #456459 }
 form.row input:not([type=file]) { flex: 1 1 160px; width: auto; min-width: 120px }
 form.row select { width: auto; flex: none }
 @media (max-width: 800px) { .steps { grid-template-columns: repeat(3, minmax(0,1fr)) } .pair { grid-template-columns: 1fr } .workshop { padding: 20px } }

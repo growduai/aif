@@ -399,24 +399,60 @@ async fn task_review_flow_without_script() {
     let (root, app) = setup().await;
     let base = person(&app).await;
     let pool = aip::app::open_workspace(root.path()).await.unwrap();
-    let pid = aip::app::person::list(&pool).await.unwrap()[0].person_id.clone();
+    let pid = aip::app::person::list(&pool).await.unwrap()[0]
+        .person_id
+        .clone();
     let steps = vec![
-        aip::app::task::StepSpec { kind: "draft".into(), name: Some("草稿".into()), content: Some("# 草稿\n\n内容\n".into()) },
-        aip::app::task::StepSpec { kind: "review".into(), name: None, content: None },
+        aip::app::task::StepSpec {
+            kind: "draft".into(),
+            name: Some("草稿".into()),
+            content: Some("# 草稿\n\n内容\n".into()),
+        },
+        aip::app::task::StepSpec {
+            kind: "review".into(),
+            name: None,
+            content: None,
+        },
     ];
-    let tid = aip::app::task::create(&pool, &pid, "纪要任务", "起草并交付", &steps).await.unwrap();
-    assert_eq!(aip::app::task::run(&pool, root.path(), &tid).await.unwrap(), "ReviewRequired");
+    let tid = aip::app::task::create(&pool, &pid, "纪要任务", "起草并交付", &steps)
+        .await
+        .unwrap();
+    assert_eq!(
+        aip::app::task::run(&pool, root.path(), &tid).await.unwrap(),
+        "ReviewRequired"
+    );
     let d = json_call(&app, &format!("{base}/tasks/{tid}"), Value::Null).await;
     assert_eq!(d["task"]["state"], "ReviewRequired");
     assert!(d["review"].is_null());
     assert_eq!(d["actions"], json!(["accept", "cancel"]));
     // 带口播稿摘要会被拒绝
-    call(&app, &format!("{base}/tasks/{tid}/accept"), Some(br#"{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#.to_vec()), StatusCode::BAD_REQUEST).await;
+    call(
+        &app,
+        &format!("{base}/tasks/{tid}/accept"),
+        Some(
+            br#"{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#
+                .to_vec(),
+        ),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
     // 退回需要口播稿
-    call(&app, &format!("{base}/tasks/{tid}/return"), Some(r#"{"note":"revise"}"#.as_bytes().to_vec()), StatusCode::CONFLICT).await;
+    call(
+        &app,
+        &format!("{base}/tasks/{tid}/return"),
+        Some(r#"{"note":"revise"}"#.as_bytes().to_vec()),
+        StatusCode::CONFLICT,
+    )
+    .await;
     let d = json_call(&app, &format!("{base}/tasks/{tid}/accept"), json!({})).await;
     assert_eq!(d["task"]["state"], "Completed");
     assert_eq!(d["actions"], json!([]));
-    call(&app, &format!("{base}/tasks/{tid}/cancel"), Some(b"{}".to_vec()), StatusCode::BAD_REQUEST).await;
+    call(
+        &app,
+        &format!("{base}/tasks/{tid}/cancel"),
+        Some(b"{}".to_vec()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
     pool.close().await;
 }

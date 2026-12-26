@@ -1,7 +1,14 @@
 //! 任务详情：步骤状态、口播审阅与允许的下一步。动作全部来自 aip 用例，
 //! 页面只显示服务端按当前状态算出的 actions。
 use super::*;
+use axum::{body::Bytes, extract::Multipart, http::header, response::Response};
 
+fn io_error(_: std::io::Error) -> Error {
+    Error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "文件读写失败，请检查磁盘空间和权限。".into(),
+    )
+}
 fn target(s: &str) -> Result<&str> {
     if !safe_id(s) {
         return Err(missing());
@@ -50,7 +57,189 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
     if !matches!(state, "Completed" | "Cancelled" | "Failed") {
         actions.push("cancel");
     }
-    Ok(json!({"task": info, "review": review, "actions": actions}))
+    let mut artifacts = vec![];
+    for step in &info.steps {
+        if let Some(list) = step.output_refs.get("artifacts").and_then(Value::as_array) {
+            for (index, a) in list.iter().enumerate() {
+                artifacts.push(json!({"step": step.step_id, "index": index, "kind": a["kind"], "path": a["path"], "sha256": a["sha256"]}));
+            }
+        }
+    }
+    Ok(json!({"task": info, "review": review, "actions": actions, "artifacts": artifacts}))
+}
+
+/// 已登记的产物：按能力响应里的摘要复核后返回，路径不接受浏览器给定。
+pub(super) async fn artifact(
+    State(ws): State<Shared>,
+    Path((id, tid, step, index)): Path<(String, String, String, usize)>,
+) -> Result<Response> {
+    let p = ws.person(&id).await?;
+    let detail = detail_inner(&ws, &p.person_id, target(&tid)?).await?;
+    let a = detail["artifacts"]
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|a| a["step"] == step && a["index"] == index)
+        })
+        .ok_or_else(missing)?;
+    let (path, sha, kind) = (
+        a["path"].as_str().unwrap_or_default(),
+        a["sha256"].as_str().unwrap_or_default(),
+        a["kind"].as_str().unwrap_or_default(),
+    );
+    let file = app::task::artifact_path(&ws.root, &tid, &step, path).map_err(usage_error)?;
+    let bytes = tokio::fs::read(&file).await.map_err(io_error)?;
+    if !aip::ids::sha256_hex(&bytes).eq_ignore_ascii_case(sha) {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "产物已变化，请刷新任务详情。".into(),
+        ));
+    }
+    let mut builder = Response::builder().header(header::CACHE_CONTROL, "no-store");
+    builder = match kind {
+        // 预览是本机生成的 HTML，仍按不可信内容对待：禁止脚本与远端加载，沙箱隔离。
+        "preview" => builder
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .header(
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+            )
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .header(header::HeaderName::from_static("sandbox"), ""),
+        "check_report" => builder.header(header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+        _ => builder
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(
+                header::CONTENT_DISPOSITION,
+                format!(
+                    "attachment; filename=\"{}\"",
+                    path.rsplit('/').next().unwrap_or("artifact")
+                ),
+            ),
+    };
+    builder
+        .body(axum::body::Body::from(Bytes::from(bytes)))
+        .map_err(|_| invalid("无法构造产物响应。"))
+}
+
+pub(super) async fn operations(State(ws): State<Shared>) -> Data {
+    Ok(Json(json!(app::operations::overview(&ws.pool).await?)))
+}
+
+const MAX_IMAGE: usize = 20;
+fn is_image(ext: &str) -> bool {
+    matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp")
+}
+
+/// multipart：`platform`、可选 `title`、多个 `file`。一篇 .md/.txt 文档加最多 20 张图片。
+pub(super) async fn article(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    mut multipart: Multipart,
+) -> Data {
+    let mut platform = String::new();
+    let mut title = String::new();
+    let dir = tempfile::tempdir().map_err(|_| {
+        Error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "临时文件操作失败。".into(),
+        )
+    })?;
+    let mut files: Vec<(std::path::PathBuf, &'static str)> = vec![];
+    let mut total = 0usize;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| invalid("上传内容不完整。"))?
+    {
+        match field.name() {
+            Some("platform") => {
+                platform = field
+                    .text()
+                    .await
+                    .map_err(|_| invalid("上传内容不完整。"))?
+            }
+            Some("title") => {
+                title = field
+                    .text()
+                    .await
+                    .map_err(|_| invalid("上传内容不完整。"))?
+            }
+            Some("file") => {
+                let name = field.file_name().unwrap_or("").to_string();
+                let bytes = field
+                    .bytes()
+                    .await
+                    .map_err(|_| invalid("上传内容不完整。"))?;
+                total += bytes.len();
+                let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+                let kind = match ext.as_str() {
+                    "md" | "txt" => "document",
+                    e if is_image(e) => "image",
+                    _ => {
+                        return Err(invalid(
+                            "只支持 .md、.txt 文档和 png、jpg、gif、webp 图片。",
+                        ))
+                    }
+                };
+                if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 || total > 128 * 1024 * 1024 {
+                    return Err(invalid("单个文件不超过 32 MiB，合计不超过 128 MiB。"));
+                }
+                // 保留原文件名：文档里的图片引用按相对路径解析，改名会让引用失配。
+                let safe = name
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .collect::<String>();
+                let path = dir
+                    .path()
+                    .join(aip::ids::new_id())
+                    .join(if safe.is_empty() {
+                        format!("file.{ext}")
+                    } else {
+                        safe
+                    });
+                std::fs::create_dir_all(path.parent().unwrap()).map_err(io_error)?;
+                tokio::fs::write(&path, &bytes).await.map_err(io_error)?;
+                files.push((path, kind));
+            }
+            _ => {}
+        }
+    }
+    if title.chars().count() > 200 {
+        return Err(invalid("标题不超过 200 字。"));
+    }
+    if !app::operations::find("aid", "article.adapt")
+        .is_some_and(|s| s.platforms.contains(&platform.as_str()))
+    {
+        return Err(invalid("请选择支持的平台。"));
+    }
+    let _guard = ws.lock()?;
+    ws.person(&id).await?;
+    // 文档必须恰好一篇，由库校验；图片超过上限的部分不静默丢弃，直接拒绝。
+    if files.iter().filter(|(_, k)| *k == "image").count() > MAX_IMAGE {
+        return Err(invalid("图片最多 20 张。"));
+    }
+    let mut inputs: Vec<app::adapt::ArticleInput<'_>> = vec![];
+    for (path, kind) in &files {
+        inputs.push(match *kind {
+            "document" => app::adapt::ArticleInput::Document(path),
+            _ => app::adapt::ArticleInput::Image(path),
+        });
+    }
+    let (tid, _state) = app::adapt::create_article_task(
+        &ws.pool,
+        &ws.root,
+        &id,
+        &platform,
+        Some(title.trim()),
+        &inputs,
+    )
+    .await
+    .map_err(usage_error)?;
+    Ok(Json(detail_inner(&ws, &id, &tid).await?))
 }
 pub(super) async fn detail(
     State(ws): State<Shared>,

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { X } from 'lucide-vue-next'
-import { explain, request, stateLabel, type TaskDetail } from './api'
+import { explain, request, stateLabel, type Artifact, type TaskDetail } from './api'
 
 const props = defineProps<{ person: string; task: string }>()
 const emit = defineEmits<{ busy: [value: boolean]; close: []; changed: [] }>()
 const data = ref<TaskDetail>(), busy = ref(false), error = ref(''), notice = ref('')
 const note = ref(''), body = ref(''), mode = ref<'' | 'return' | 'revise'>('')
+const report = ref('')
 const state = computed(() => data.value?.task.state || '')
 function can(a: string) { return !!data.value?.actions.includes(a) && !busy.value }
 async function run(fn: () => Promise<void>, done?: string) {
@@ -16,6 +17,15 @@ async function run(fn: () => Promise<void>, done?: string) {
 }
 async function apply(path: string, payload: object, done: string) {
   await run(async () => { data.value = await (await request(`people/${props.person}/tasks/${props.task}/${path}`, payload)).json(); notice.value = done; mode.value = '' })
+}
+async function openArtifact(a: Artifact, download: boolean) {
+  await run(async () => {
+    const blob = await (await request(`people/${props.person}/tasks/${props.task}/artifacts/${a.step}/${a.index}`)).blob()
+    if (a.kind === 'check_report' && !download) { report.value = await blob.text(); return }
+    const url = URL.createObjectURL(blob)
+    if (download) { const el = document.createElement('a'); el.href = url; el.download = a.path.split('/').pop() || a.kind; el.click(); setTimeout(() => URL.revokeObjectURL(url), 30000) }
+    else window.open(url, '_blank')
+  })
 }
 function accept() {
   const sha = data.value?.review?.sha256
@@ -47,6 +57,16 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
           <small v-if="summary(s.verify_result)">校验 {{ summary(s.verify_result) }}</small><small v-else-if="summary(s.output_refs)">产物 {{ summary(s.output_refs) }}</small></li>
         <li v-if="!data.task.steps.length" class="none">还没有步骤记录。</li>
       </ol>
+      <template v-if="data.artifacts.length">
+        <h4>产物</h4>
+        <ul class="artifacts">
+          <li v-for="a in data.artifacts" :key="a.step + a.index"><code>{{ a.kind }}</code><span :title="a.sha256">{{ a.path }}</span>
+            <button v-if="a.kind==='preview'" @click="openArtifact(a, false)">打开预览</button>
+            <button v-else-if="a.kind==='check_report'" @click="openArtifact(a, false)">{{ report ? '重新查看' : '查看' }}</button>
+            <button v-else class="plain" @click="openArtifact(a, true)">下载</button></li>
+        </ul>
+        <pre v-if="report" class="report">{{ report }}</pre>
+      </template>
       <template v-if="data.review">
         <h4>口播稿 · 第 {{ data.review.revision }} 版 <span :class="['badge', data.review.status]">{{ data.review.status }}</span></h4>
         <p v-if="data.review.note" class="stop">退回理由：{{ data.review.note }}</p>
@@ -88,4 +108,8 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
 pre, textarea { background: #fff; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px }
 .actions { margin-top: 14px }
 .hint { font-size: 13px; color: #456459; margin: 6px 0 0 }
+.artifacts { list-style: none; padding: 0; margin: 0 0 14px; font-size: 14px }
+.artifacts li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line) }
+.artifacts span { flex: 1; overflow-wrap: anywhere }
+.report { max-height: 360px; overflow: auto; padding: 12px 16px; border-radius: 10px }
 </style>

@@ -109,6 +109,7 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
     let upload_limit = DefaultBodyLimit::max(32 * 1024 * 1024);
     Ok(Router::new()
         .route("/api/home", get(home))
+        .route("/api/operations", get(tasks::operations))
         .route("/api/capabilities", get(capabilities::get))
         .route(
             "/api/capabilities/{id}/enabled",
@@ -156,6 +157,14 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             post(tasks::return_note),
         )
         .route("/api/people/{id}/tasks/{tid}/revise", post(tasks::revise))
+        .route(
+            "/api/people/{id}/tasks/article",
+            post(tasks::article).layer(upload_limit),
+        )
+        .route(
+            "/api/people/{id}/tasks/{tid}/artifacts/{step}/{index}",
+            get(tasks::artifact),
+        )
         .fallback(get(static_file))
         .with_state(Arc::new(Workspace { root, pool }))
         .layer(middleware::from_fn_with_state(host, local_only)))
