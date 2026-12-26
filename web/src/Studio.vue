@@ -1,0 +1,163 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { ArrowUp, BookUser, Box, Download, GitBranch, History, Images, MessageCircle, Plus, Upload } from 'lucide-vue-next'
+import { api, date, explain, portrait, request, stream, type Detail, type Home, type Message, type Person } from './api'
+
+const props = defineProps<{ home: Home; person: Person; reload: () => Promise<void> }>()
+const emit = defineEmits<{ busy: [value: boolean]; models: [] }>()
+const id = props.person.person_id, path = `people/${id}`
+const tabs = [ ['对话', MessageCircle], ['人格', BookUser], ['素材', Images], ['版本', GitBranch] ] as const
+const tab = ref('对话'), detail = ref<Detail>(), busy = ref(false), error = ref(''), notice = ref('')
+const sessions = computed(() => props.home.sessions.filter(s => s.person_id === id))
+const cid = ref(''), model = ref('mock'), draft = ref(''), persona = ref(''), note = ref('')
+const messages = ref<Message[]>([]), log = ref<HTMLElement>(), upload = ref<HTMLInputElement>()
+const editingBase = ref<string | null>(null)
+const modelKnown = computed(() => model.value === 'mock' || props.home.models.some(m => m.id === model.value))
+const kinds: Record<string,string> = { voice: '声音', image: '图片', video: '视频' }
+const image = portrait(props.person.display_name)
+function clear() { error.value = ''; notice.value = '' }
+async function run(fn: () => Promise<void>) {
+  if (busy.value) return
+  clear(); busy.value = true; emit('busy', true)
+  try { await fn() } catch(e) { error.value = explain(e) }
+  finally { busy.value = false; emit('busy', false) }
+}
+async function refresh(reset = false) {
+  const current = await api<Detail>(path)
+  if (reset || persona.value === (detail.value?.persona ?? '')) {
+    persona.value = current.persona ?? ''
+    editingBase.value = current.base
+  }
+  detail.value = current
+}
+function scroll() { nextTick(() => { if (log.value) log.value.scrollTop = log.value.scrollHeight }) }
+async function switchChat(next = '') {
+  if (next !== cid.value && draft.value && !confirm('切换对话将清空未发送的消息，继续吗？')) return
+  const session = sessions.value.find(s => s.conversation_id === next)
+  const rows = next ? await api<Message[]>(`${path}/messages/${next}`) : []
+  cid.value = next; model.value = session?.model_profile || detail.value?.model || 'mock'
+  draft.value = ''; messages.value = rows; scroll()
+}
+onMounted(() => run(async () => { await refresh(true); await switchChat(sessions.value[0]?.conversation_id) }))
+function send() {
+  const message = draft.value.trim()
+  if (!message || !modelKnown.value) return
+  run(async () => {
+    const before = messages.value
+    messages.value = [...before, {role:'user',content:message}, {role:'assistant',content:''}]
+    draft.value = ''; scroll()
+    try {
+      await stream(`${path}/chat`, { conversation:cid.value || null, model:model.value, message }, (conversation, reply) => {
+        cid.value = conversation
+        messages.value[messages.value.length - 1].content = reply
+        scroll()
+      })
+    } catch(e) {
+      messages.value = before
+      draft.value = message
+      if (cid.value) messages.value = await api<Message[]>(`${path}/messages/${cid.value}`)
+      throw e
+    } finally { await props.reload() }
+  })
+}
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() }
+}
+function publish() {
+  run(async () => {
+    await api(`${path}/persona`, { content:persona.value, base:editingBase.value })
+    await refresh(true); notice.value = '已发布。下一轮对话使用新的人格。'
+  })
+}
+function commit() {
+  run(async () => {
+    await api(`${path}/commits`, { message:note.value })
+    note.value = ''; await refresh(); notice.value = '已保存版本。'
+  })
+}
+function addAsset() {
+  const file = upload.value?.files?.[0]
+  if (!file) return
+  upload.value!.value = ''
+  run(async () => {
+    const ext = file.name.split('.').pop()!.toLowerCase()
+    const result = await api<{registered:boolean}>(`${path}/assets/${encodeURIComponent(ext)}?name=${encodeURIComponent(file.name)}`, file)
+    await refresh(); notice.value = result.registered ? '已存入本机工作区。' : '该素材已经登记过了。'
+  })
+}
+function download() {
+  run(async () => {
+    const blob = await (await request(`${path}/export`, {})).blob()
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob); a.download = `person-${id}.aip`; a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+  })
+}
+</script>
+
+<template>
+  <section class="studio">
+    <div class="identity row"><img :src="image" alt=""><div><h1>{{ person.display_name }}</h1>
+      <small>{{ person.bio || '数字人' }} · {{ id.slice(-5) }}</small></div></div>
+    <nav><button v-for="[label, icon] in tabs" :key="label" :disabled="busy" :aria-current="label===tab" @click="tab=label; clear(); scroll()">
+      <component :is="icon"/>{{ label }}</button></nav>
+    <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
+    <template v-if="detail">
+      <div v-show="tab==='对话'" class="chat">
+        <aside>
+          <button :disabled="busy" @click="run(()=>switchChat())"><Plus/> 新对话</button>
+          <small><History/> 最近对话</small>
+          <p v-if="!sessions.length">还没有对话记录</p>
+          <button v-for="s in sessions" :key="s.conversation_id" :disabled="busy" :aria-current="cid===s.conversation_id" @click="run(()=>switchChat(s.conversation_id))">
+            {{ s.title || date(s.updated_at) }}<small>{{ s.model_profile==='mock'?'离线回声':s.model_profile }} · {{ s.conversation_id.slice(-5) }}</small>
+          </button>
+        </aside>
+        <div class="thread">
+          <div class="row mobile-history"><select aria-label="最近对话" :value="cid" :disabled="busy" @change="e=>run(()=>switchChat((e.target as HTMLSelectElement).value))">
+            <option value="">新对话</option><option v-for="s in sessions" :key="s.conversation_id" :value="s.conversation_id">{{ date(s.updated_at) }} · {{ s.conversation_id.slice(-5) }}</option>
+          </select></div>
+          <div class="log" ref="log" role="log">
+            <div v-if="!messages.length" class="welcome"><img :src="image" alt=""><h2>和{{ person.display_name }}聊聊</h2>
+              <p>{{ detail.base ? '已启用发布的人格。' : '可以直接开始，也可以先在「人格」中设定角色和语气。' }}</p>
+            </div>
+            <div v-for="(msg,index) in messages" :key="index" class="message" :class="msg.role">
+              <img v-if="msg.role==='assistant'" :src="image" :alt="person.display_name">
+              <div>{{ msg.content || (busy ? '正在回复…' : '（空消息）') }}</div>
+            </div>
+          </div>
+          <div class="composer">
+            <textarea v-model="draft" :disabled="busy" maxlength="16000" rows="3" aria-label="消息" placeholder="输入消息，Shift + Enter 换行" @keydown="onKey"></textarea>
+            <div class="row"><Box/>
+              <select aria-label="模型" v-model="model" :disabled="!!cid || busy">
+                <option value="mock">离线回声</option><option v-for="m in home.models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.model }}</option>
+                <option v-if="!modelKnown" :value="model">{{ model }}（未配置）</option>
+              </select>
+              <button v-if="!home.models.length" class="plain" :disabled="busy" @click="emit('models')">添加模型</button>
+              <span class="spacer"></span><button class="primary send" aria-label="发送" :disabled="!draft.trim() || busy || !modelKnown" @click="send"><ArrowUp/></button>
+            </div>
+          </div>
+          <small class="hint">{{ model==='mock' ? '离线回声仅重复输入，不生成智能回复。' : '对话与上下文将发送至所选模型服务。' }}{{ cid ? ' 切换模型请新建对话。' : '' }}</small>
+        </div>
+      </div>
+      <div v-if="tab==='人格'" class="pane">
+        <h2>人格设定</h2><p>写下身份、语气和行为边界。发布前的编辑只保留在当前页面。</p>
+        <textarea v-model="persona" aria-label="人格设定" rows="12" maxlength="32000" placeholder="例如：你是一位耐心的编辑。先了解读者和文章目标，再给出具体的修改建议。"></textarea>
+        <div class="row"><small>{{ detail.base ? '当前版本 · ' + detail.base.slice(-8) : '尚未发布' }}</small><span class="spacer"></span>
+          <button class="primary" :disabled="busy || !persona.trim() || persona.trim()===detail.persona" @click="publish">发布人格</button></div>
+      </div>
+      <div v-if="tab==='素材'" class="pane">
+        <h2>人物素材</h2><p>登记图片、音频和视频（单个最大 32 MiB）。素材独立保存，不会自动绑定为形象或声音。</p>
+        <input hidden ref="upload" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.wav,.mp3,.flac,.m4a,.ogg,.mp4,.mov,.webm,.mkv" @change="addAsset">
+        <button :disabled="busy" @click="upload?.click()"><Upload/> 添加素材</button>
+        <div class="list"><div v-for="a in detail.assets" :key="a.id" class="row"><small>{{ kinds[a.kind] || a.kind }}</small>{{ a.name || a.id }}<span class="spacer"></span><small>{{ date(a.date) }}</small></div></div>
+      </div>
+      <div v-if="tab==='版本'" class="pane">
+        <div class="row"><h2>版本记录</h2><small><GitBranch/>{{ detail.person.current_branch }}</small></div>
+        <p>保存当前工作区内的人物快照。导出只包含最新已保存版本，不包含对话记录、未发布的页面编辑和独立登记的素材。</p>
+        <form class="row" @submit.prevent="commit"><input aria-label="版本说明" v-model="note" required maxlength="160" placeholder="记录这次改变…"><button class="primary" :disabled="busy || !note.trim()">保存版本</button></form>
+        <div class="list"><div v-for="c in detail.commits" :key="c.commit_id" class="row"><small>{{ c.commit_id.slice(7,15) }}</small>{{ c.message }}<span class="spacer"></span><small>{{ date(c.committed_at) }}</small></div></div>
+        <button :disabled="busy || !detail.commits.length" @click="download"><Download/> 导出最新 .aip</button>
+      </div>
+    </template>
+  </section>
+</template>

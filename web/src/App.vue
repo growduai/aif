@@ -1,0 +1,134 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ArrowUpRight, Box, ChevronLeft, CirclePlus, FolderOpen, MessageCircle, Plus, Search, SlidersHorizontal, Upload, X } from 'lucide-vue-next'
+import { api, date, explain, portrait, type Home, type Person } from './api'
+import Studio from './Studio.vue'
+import mark from '../art/mark.svg'
+import one from '../art/1.svg'
+import two from '../art/2.svg'
+import three from '../art/3.svg'
+
+const home = ref<Home>()
+const selected = ref('')
+const active = computed(() => home.value?.people.find(p => p.person_id === selected.value))
+const filter = ref('')
+const people = computed(() => home.value?.people.filter(p =>
+  [p.display_name, p.bio, p.person_id].join(' ').toLowerCase().includes(filter.value.trim().toLowerCase())))
+const busy = ref(false), error = ref(''), modal = ref<HTMLDialogElement>(), mode = ref<keyof typeof titles | ''>('')
+const name = ref(''), bio = ref(''), file = ref<File>()
+const provider = ref('ollama'), endpoint = ref(''), model = ref(''), key = ref('')
+const titles = { create: '新建数字人', import: '导入数字人', models: '对话模型' }
+const examples = [
+  ['林知', '写作搭档，帮我梳理文章结构、润色表达。'],
+  ['云川', '研究助手，帮我整理资料、提炼关键问题。'],
+  ['小满', '创意伙伴，和我一起探索故事与灵感。'],
+]
+function defaults() { endpoint.value = provider.value === 'ollama' ? 'http://127.0.0.1:11434' : ''; key.value = '' }
+function open(kind: keyof typeof titles, preset?: string[]) {
+  name.value = preset?.[0] || ''; bio.value = preset?.[1] || ''; file.value = undefined
+  provider.value = 'ollama'; defaults(); model.value = ''; error.value = ''
+  mode.value = kind; modal.value?.showModal()
+}
+async function load() { home.value = await api<Home>('home') }
+onMounted(() => load().catch(e => error.value = explain(e)))
+function enter(id: string) { selected.value = id; error.value = ''; filter.value = '' }
+async function submit() {
+  if (busy.value) return
+  busy.value = true; error.value = ''
+  try {
+    let person: Person | undefined
+    if (mode.value === 'models') {
+      await api('models', { id: name.value, provider: provider.value, model: model.value, endpoint: endpoint.value, key: key.value })
+    } else {
+      person = mode.value === 'import' ? await api<Person>('import', file.value!) : await api<Person>('people', { name: name.value, bio: bio.value })
+    }
+    modal.value?.close()
+    await load()
+    if (person) enter(person.person_id)
+  } catch(e) { error.value = explain(e) } finally { busy.value = false }
+}
+function sessions(id: string) { return home.value!.sessions.filter(c => c.person_id === id) }
+</script>
+
+<template>
+  <header><div class="wrap bar">
+    <button class="brand" :disabled="busy" @click="enter('')"><img :src="mark" alt="">AIF</button>
+    <span class="divider"></span>
+    <button v-if="active" class="plain" :disabled="busy" @click="enter('')"><ChevronLeft/> 我的数字人</button>
+    <span v-else class="caption">数字人工作台</span>
+    <span class="spacer"></span>
+    <span class="workspace" v-if="home"><i></i> 本机 · {{ home.workspace }}</span>
+    <button class="plain" :disabled="busy || !home" @click="open('models')"><SlidersHorizontal/> 模型设置</button>
+  </div></header>
+  <main class="wrap">
+    <p role="alert" v-if="error && !mode">{{ error }}</p>
+    <p v-if="!home && !error">正在打开工作区…</p>
+    <Studio v-if="active && home" :key="selected" :home="home" :person="active" :reload="load" @busy="busy=$event" @models="open('models')" />
+    <section v-else-if="home" class="library">
+      <div class="row heading">
+        <h1>我的数字人</h1><span class="spacer"></span>
+        <button @click="open('import')"><Upload/> 导入</button>
+        <button class="primary" @click="open('create')"><Plus/> 新建数字人</button>
+      </div>
+      <template v-if="!home.people.length">
+        <div class="intro">
+          <div class="deck" aria-hidden="true"><img :src="two"><img :src="three"><img :src="one"></div>
+          <div><p class="eyebrow">AIF &nbsp; / &nbsp; 本机工作区</p><h2>从一个名字开始</h2>
+            <p>先创建数字人，聊一聊。人格、素材与版本，随时都能完善。</p>
+            <button class="primary" @click="open('create')">创建第一个数字人 <ArrowUpRight/></button>
+          </div>
+        </div>
+        <h3>也可以从示例开始</h3>
+        <div class="grid"><button v-for="item in examples" :key="item[0]" class="sample" @click="open('create', item)">
+          <CirclePlus/><span><strong>{{ item[0] }}</strong><small>{{ item[1] }}</small></span>
+        </button></div>
+      </template>
+      <template v-else>
+        <div class="row tools"><span>{{ home.people.length }} 位数字人</span><span class="spacer"></span>
+          <label class="search"><Search/><input type="search" placeholder="搜索名字或简介" aria-label="搜索数字人" v-model="filter"></label>
+        </div>
+        <div class="grid">
+          <button class="card" v-for="p in people" :key="p.person_id" @click="enter(p.person_id)">
+            <img :src="portrait(p.display_name)" alt="">
+            <div class="card-body"><h2>{{ p.display_name }} <ArrowUpRight/></h2>
+              <p>{{ p.bio || '还没有填写简介' }}</p>
+              <small><MessageCircle/> {{ sessions(p.person_id).length }} 个对话 <span class="spacer"></span>
+                {{ sessions(p.person_id)[0] ? date(sessions(p.person_id)[0].updated_at) : '尚未对话' }} · {{ p.person_id.slice(-5) }}</small>
+            </div>
+          </button>
+        </div>
+        <p v-if="!people?.length" class="empty">没有匹配的数字人。</p>
+      </template>
+    </section>
+  </main>
+  <dialog ref="modal" @close="mode=''; key=''" @cancel="busy && $event.preventDefault()" aria-labelledby="title">
+    <form v-if="mode" @submit.prevent="submit">
+      <div class="row"><h2 id="title">{{ titles[mode] }}</h2><span class="spacer"></span>
+        <button type="button" class="plain" :disabled="busy" aria-label="关闭" @click="modal?.close()"><X/></button>
+      </div>
+      <template v-if="mode==='create'">
+        <label>名字<input autofocus required maxlength="40" v-model.trim="name" placeholder="怎么称呼这位数字人？"></label>
+        <label>简介 · 选填<textarea v-model="bio" maxlength="160" rows="3" placeholder="在这里简短介绍用途，创建后可单独发布人格。"></textarea></label>
+        <small>简介用于区分人物。对话使用已发布的人格，不使用简介。</small>
+      </template>
+      <template v-else-if="mode==='import'">
+        <label><FolderOpen/> 选择 .aip 人物包<input type="file" accept=".aip" required @change="file=($event.target as HTMLInputElement).files?.[0]"></label>
+        <small>仅导入可信的 AIP 交换包（最大 32 MiB）。相同 ID 会创建副本，不会覆盖原人物。</small>
+      </template>
+      <template v-else>
+        <div class="list"><div class="row"><Box/> 离线回声 <small>仅原样返回输入</small></div>
+          <div class="row" v-for="m in home?.models" :key="m.id"><Box/> {{ m.id }} <small>{{ m.provider }} · {{ m.model }}</small></div>
+        </div>
+        <strong>添加模型</strong>
+        <label>服务类型<select v-model="provider" @change="defaults"><option value="ollama">Ollama</option><option value="openai-compatible">OpenAI 兼容</option></select></label>
+        <label>配置名<input required v-model.trim="name" pattern="[a-zA-Z0-9_\-]+" maxlength="128" placeholder="英文、数字、下划线或短横线"></label>
+        <label>模型名称<input required v-model.trim="model" placeholder="服务中已有的模型 ID"></label>
+        <label>服务地址<input required type="url" v-model.trim="endpoint" placeholder="https://example.com/v1"></label>
+        <label v-if="provider!=='ollama'">API Key · 选填<input type="password" autocomplete="off" v-model="key"></label>
+        <small>密钥将明文存入本机 AIP 工作区。使用远程服务时，对话和相关上下文会发送到所选服务。</small>
+      </template>
+      <p role="alert" v-if="error">{{ error }}</p>
+      <button class="primary" :disabled="busy">{{ busy ? '处理中…' : mode==='create' ? '创建并进入' : mode==='import' ? '确认导入' : '保存新配置' }}</button>
+    </form>
+  </dialog>
+</template>

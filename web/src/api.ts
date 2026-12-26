@@ -1,0 +1,64 @@
+export interface Person { person_id: string; display_name: string; bio: string; current_branch: string }
+export interface Model { id: string; provider: string; model: string }
+export interface Session { conversation_id: string; person_id: string; model_profile: string; title: string; updated_at: string }
+export interface Home { workspace: string; people: Person[]; models: Model[]; sessions: Session[] }
+export interface Detail {
+  person: Person; base: string | null; persona: string | null; model: string | null
+  commits: { commit_id: string; message: string; committed_at: string }[]
+  assets: { id: string; kind: string; name: string | null; date: string }[]
+}
+export interface Message { role: 'user' | 'assistant'; content: string }
+
+export async function request(path: string, body?: object): Promise<Response> {
+  const binary = body instanceof File
+  if (binary && body.size > 32 * 1024 * 1024) throw Error('文件不能超过 32 MiB。')
+  const res = await fetch('/api/' + path, {
+    headers: { 'X-AIF': '1', 'Content-Type': binary ? 'application/octet-stream' : 'application/json' },
+    method: body ? 'POST' : 'GET', body: binary ? body : JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => null)
+    throw Error(data?.error || `请求失败（${res.status}），请检查输入。`)
+  }
+  return res
+}
+
+export async function api<T>(path: string, body?: object): Promise<T> {
+  return (await request(path, body)).json()
+}
+
+// POST SSE: Axum emits a single JSON data line per event. A chunk may split a UTF-8 character.
+export async function stream(path: string, input: object, update: (id: string, text: string) => void) {
+  const res = await request(path, input)
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = '', reply = '', id = ''
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) throw Error('连接中断，请刷新核对会话记录。')
+      buffer += chunk.value
+      const lines = buffer.split('\n')
+      buffer = lines.pop()!
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue
+        const event = JSON.parse(line.slice(5))
+        if (event.error) throw Error(event.error)
+        if (event.conversation) id = event.conversation
+        reply = event.reply ?? (reply + (event.delta || ''))
+        update(id, reply)
+        if ('reply' in event) return
+      }
+    }
+  } finally { reader.releaseLock() }
+}
+
+export const date = (iso: string) => new Date(iso).toLocaleString('zh-CN', {
+  month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+})
+export function explain(e: unknown) { return e instanceof Error ? e.message : '操作失败，请刷新核对。' }
+
+const portraits = Object.values(import.meta.glob('../art/[1-6].svg', { eager: true, query: '?url', import: 'default' })) as string[]
+export function portrait(name: string) {
+  const code = Array.from(name).reduce((hash, ch) => hash * 31 + ch.codePointAt(0)! | 0, 0)
+  return portraits[Math.abs(code) % portraits.length]
+}

@@ -1,0 +1,269 @@
+use std::{path::PathBuf, sync::Arc};
+
+use aip::{
+    app,
+    core::{person::Person, timeline, workspace},
+    error::AipError,
+};
+use axum::{
+    extract::{DefaultBodyLimit, Path, Request, State},
+    http::{header, Method, StatusCode, Uri},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use include_dir::{include_dir, Dir};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+
+mod chat;
+mod files;
+#[cfg(test)]
+mod tests;
+
+static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
+
+struct Workspace {
+    root: PathBuf,
+    pool: SqlitePool,
+}
+type Shared = Arc<Workspace>;
+type Result<T> = std::result::Result<T, Error>;
+type Data = Result<Json<Value>>;
+
+struct Error(StatusCode, &'static str);
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error": self.1}))).into_response()
+    }
+}
+impl From<AipError> for Error {
+    fn from(e: AipError) -> Self {
+        match e {
+            AipError::Busy(_) => Error(StatusCode::CONFLICT, "工作区正在写入，请稍后再试。"),
+            AipError::PersonMissing(_) | AipError::ConversationMissing(_) => missing(),
+            AipError::ConfigMissing(_) => invalid("模型配置不可用，请检查工作区配置。"),
+            _ => {
+                // Provider errors may contain request details. Never forward them to logs or the UI.
+                eprintln!("AIP: {}", e.code());
+                Error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "AIP 操作失败，请刷新核对工作区状态。",
+                )
+            }
+        }
+    }
+}
+fn invalid(msg: &'static str) -> Error {
+    Error(StatusCode::BAD_REQUEST, msg)
+}
+fn missing() -> Error {
+    Error(StatusCode::NOT_FOUND, "未找到数字人或会话。")
+}
+fn text(s: &str, max: usize) -> Result<&str> {
+    let s = s.trim();
+    if s.is_empty() || s.contains('\0') || s.chars().count() > max {
+        return Err(invalid("请检查内容和长度。"));
+    }
+    Ok(s)
+}
+fn safe_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+impl Workspace {
+    async fn person(&self, id: &str) -> Result<Person> {
+        if !safe_id(id) {
+            return Err(missing());
+        }
+        Ok(app::person::get(&self.pool, id).await?)
+    }
+    fn lock(&self) -> Result<workspace::WorkspaceGuard> {
+        Ok(workspace::acquire_writer_lock(&self.root)?)
+    }
+}
+
+pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, AipError> {
+    if !workspace::db_path(&root).exists() {
+        if root.exists() && std::fs::read_dir(&root)?.next().is_some() {
+            return Err(AipError::Usage(
+                "请选择已有 AIP 工作区或一个空目录。".into(),
+            ));
+        }
+        app::workspace::init(&root, false).await?;
+    }
+    let root = root.canonicalize()?;
+    let pool = {
+        let _guard = workspace::acquire_writer_lock(&root)?;
+        app::open_workspace(&root).await?
+    };
+    let upload_limit = DefaultBodyLimit::max(32 * 1024 * 1024);
+    Ok(Router::new()
+        .route("/api/home", get(home))
+        .route("/api/models", post(chat::model))
+        .route("/api/people", post(create))
+        .route("/api/import", post(files::import).layer(upload_limit))
+        .route("/api/people/{id}", get(detail))
+        .route("/api/people/{id}/persona", post(publish))
+        .route("/api/people/{id}/commits", post(commit))
+        .route("/api/people/{id}/export", post(files::export))
+        .route(
+            "/api/people/{id}/assets/{ext}",
+            post(files::asset).layer(upload_limit),
+        )
+        .route("/api/people/{id}/messages/{cid}", get(chat::messages))
+        .route("/api/people/{id}/chat", post(chat::turn))
+        .fallback(get(static_file))
+        .with_state(Arc::new(Workspace { root, pool }))
+        .layer(middleware::from_fn_with_state(host, local_only)))
+}
+
+async fn local_only(State(host): State<String>, req: Request, next: Next) -> Response {
+    let headers = req.headers();
+    let origin = format!("http://{host}");
+    let api = req.uri().path().starts_with("/api/");
+    if !headers.get(header::HOST).is_some_and(|h| h == &host)
+        || headers.get(header::ORIGIN).is_some_and(|h| h != &origin)
+        || (api && !headers.get("x-aif").is_some_and(|h| h == "1"))
+        || (req.method() == Method::POST && !headers.contains_key(header::ORIGIN))
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut response = next.run(req).await;
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+    headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'".parse().unwrap());
+    response
+}
+
+async fn static_file(uri: Uri) -> Response {
+    let path = if uri.path() == "/" {
+        "index.html"
+    } else {
+        &uri.path()[1..]
+    };
+    match WEB.get_file(path) {
+        Some(file) => (
+            [(
+                header::CONTENT_TYPE,
+                mime_guess::from_path(path)
+                    .first_or_octet_stream()
+                    .to_string(),
+            )],
+            file.contents(),
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn home(State(ws): State<Shared>) -> Data {
+    let models: Vec<_> = app::model::list(&ws.pool)
+        .await?
+        .into_iter()
+        .filter(|m| m.id != "mock")
+        .map(|m| json!({"id":m.id,"provider":m.provider,"model":m.model}))
+        .collect();
+    Ok(Json(
+        json!({"workspace":ws.root.file_name().unwrap_or_default().to_string_lossy(), "people":app::person::list(&ws.pool).await?,
+        "models":models, "sessions":app::conversation::list(&ws.pool,None).await?}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct NewPerson {
+    name: String,
+    #[serde(default)]
+    bio: String,
+}
+async fn create(State(ws): State<Shared>, Json(input): Json<NewPerson>) -> Data {
+    let name = text(&input.name, 40)?;
+    if input.bio.chars().count() > 160 || input.bio.contains('\0') {
+        return Err(invalid("简介不超过 160 字。"));
+    }
+    let _guard = ws.lock()?;
+    let p = app::person::create(&ws.pool, &ws.root.join("people"), name, &input.bio).await?;
+    Ok(Json(json!(p)))
+}
+
+async fn revision(ws: &Workspace, id: &str) -> Result<Option<String>> {
+    Ok(app::persona::list(&ws.pool, id)
+        .await?
+        .into_iter()
+        .find(|r| r.status == "published")
+        .map(|r| r.revision_id))
+}
+async fn detail(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
+    let p = ws.person(&id).await?;
+    let head = timeline::head(&ws.pool, &id, &p.current_branch).await?;
+    let commits = match &head {
+        Some(h) => timeline::log(&ws.pool, h, 50).await?,
+        None => vec![],
+    };
+    let assets: Vec<_> = app::asset::list(&ws.pool, &id)
+        .await?
+        .into_iter()
+        .map(|a| {
+            json!({
+                "kind":a.kind,"id":a.asset_id,"name":a.notes,"date":a.registered_at
+            })
+        })
+        .collect();
+    let base = revision(&ws, &id).await?;
+    let content = app::persona::published_content(&ws.pool, &ws.root, &id).await?;
+    Ok(Json(
+        json!({"person":p,"base":base,"persona":content,"commits":commits,"assets":assets,
+        "model":app::presentation::chat_profile(&ws.pool,&id).await?}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Persona {
+    content: String,
+    base: Option<String>,
+}
+async fn publish(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<Persona>,
+) -> Data {
+    let _guard = ws.lock()?;
+    ws.person(&id).await?;
+    if revision(&ws, &id).await? != input.base {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "人格已在其他窗口更新，请复制你的编辑并刷新核对。",
+        ));
+    }
+    let rid = app::persona::edit(&ws.pool, &ws.root, &id, text(&input.content, 32000)?).await?;
+    app::persona::publish(&ws.pool, &id, &rid).await?;
+    Ok(Json(json!({"revision":rid})))
+}
+
+#[derive(Deserialize)]
+struct Commit {
+    message: String,
+}
+async fn commit(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<Commit>,
+) -> Data {
+    let _guard = ws.lock()?;
+    let p = ws.person(&id).await?;
+    let cid = timeline::commit(
+        &ws.pool,
+        &ws.root,
+        &id,
+        &p.current_branch,
+        text(&input.message, 160)?,
+        "user",
+    )
+    .await?;
+    Ok(Json(json!({"commit":cid})))
+}
