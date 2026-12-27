@@ -4,7 +4,7 @@
 
 一个工作区、一个本地用户。对话是入口，设定与素材不作为必填流程。首页顶部标明本机工作区和模型设置；空状态提供插画、创建和示例，已有数据时提供搜索、人物卡片、会话数与最近时间。名字不是主键，同名人物显示 ID 尾号。插画由名字确定，只作界面占位，不代表已绑定的人物形象。
 
-首页顶部的「能力管理」列出已安装能力的版本、来源目录、入口、操作与权限，可逐项授权或撤销、启用或禁用、卸载。安装需要本机目录，只在 CLI 执行。目录被移动、清单被修改或平台不匹配时，页面显示缺失项并禁用操作，只保留卸载。
+首页顶部的「能力管理」列出已安装能力的版本、来源目录、入口、操作与权限，可逐项授权或撤销、启用或禁用、卸载。安装可以上传能力目录的 ZIP（解到工作区 extensions），也可以在 CLI 指定目录。目录被移动、清单被修改或平台不匹配时，页面显示缺失项并禁用操作，只保留卸载。
 
 「制作」页下方的任务列表可点开详情，查看步骤、校验结果和口播稿，并按服务端给出的动作退回、修订、接受、暂停或取消；图文任务和 AIV 制作可在页面创建，其他任务的创建仍在 CLI。{nl}{nl}人物页分为对话、人格、素材、制作、版本。宽屏对话使用左侧历史、右侧消息；窄屏改用会话选择器。发送键为 Enter，Shift+Enter 换行，中文输入法组词期间不发送。模型回复按 Markdown 渲染：`web/src/render.ts` 用 marked 转换后经 DOMPurify 清理，禁止脚本、样式、表单、内嵌框架和 svg，链接只放行 http(s) 与相对地址并统一 `rel="noopener noreferrer nofollow"`，图片只放行相对地址与 `data:image/`，外链图片替换为文字说明。页面 CSP 仍作为第二道防线。流式输出时每次增量都重新渲染整段。数学公式不渲染，保持原文。人格编辑不自动发布，离开人物页会丢弃未发布文本；发布不等于创建人物快照。
 
@@ -54,6 +54,7 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 | POST | `people/{id}/productions/{pid}/resume` | `{subtitle_chars?}`：推进到下一个人工门，返回 `resume`（库的结果）、`production`（制作记录）和 `open_task`（待人工处理的任务 ID，可空） |
 | POST | `people/{id}/tasks/check` | `{source,step,index,platform,account,visibility,title?}`：从已完成任务的登记产物创建只读的分发检查任务，产物按摘要复核后暂存 |
 | GET | `people/{id}/tasks/{tid}/artifacts/{step}/{index}` | 按能力响应登记的路径与摘要复核后返回产物；预览以严格 CSP 和 sandbox 返回，其他类型作为下载 |
+| POST | `capabilities/install` | multipart `package`（能力目录 ZIP，≤64 MiB，解压 ≤256 MiB，≤5000 项）。拒绝绝对路径、`..` 与符号链接；解到工作区 `extensions/<清单 id>`，已存在返回 409；按清单登记，默认禁用 |
 | GET | `capabilities` | 已安装能力的版本、来源、入口、操作、权限、已授权项和缺失项 |
 | POST | `capabilities/{id}/enabled`、`capabilities/{id}/uninstall` | `{enabled}` 启停；卸载并清除授权记录 |
 | POST | `capabilities/{id}/grant`、`capabilities/{id}/revoke` | `{permission}` 只能授予清单声明的权限 |
