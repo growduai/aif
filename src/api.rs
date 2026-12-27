@@ -21,6 +21,7 @@ use sqlx::SqlitePool;
 mod capabilities;
 mod chat;
 mod files;
+mod market;
 mod production;
 mod studio;
 mod tasks;
@@ -119,6 +120,15 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         .route(
             "/api/capabilities/builtins",
             get(capabilities::builtins_get),
+        )
+        .route("/api/capabilities/market", get(market::market))
+        .route("/api/capabilities/guide", get(market::guide))
+        .route("/api/capabilities/scaffold", post(market::scaffold))
+        .route("/api/capabilities/install-dir", post(market::install_dir))
+        .route("/api/capabilities/try", post(market::try_run))
+        .route(
+            "/api/capabilities/trials/{trial}/files/{name}",
+            get(market::trial_file),
         )
         .route(
             "/api/capabilities/install",

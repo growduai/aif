@@ -19,6 +19,18 @@ export interface Capability {
   operation_docs: Record<string, string>; permission_docs: Record<string, string>; loaded_by: string[]
 }
 export interface BuiltinCapability { id: string; title: string; description: string; details: string; core: boolean }
+export interface MarketItem {
+  id: string; name: string; summary: string; description: string; provider: string; source_hint: string
+  installed: boolean; enabled: boolean; ready: boolean; operations: string[]; registered: string[]; issues: string[]; loaded_by: string[]
+}
+export interface ScaffoldSpec {
+  id: string; name: string; summary: string; description: string; language: 'python' | 'node'
+  operations: Record<string, string>; permissions: string[]
+}
+export interface TrialResult {
+  trial: string; sample_input: { path: string; sha256: string }; response: { ok: boolean; artifacts: { kind: string; path: string; sha256: string }[]; error: { code: string; message: string } | null } | null
+  error: { code: string; message: string } | null
+}
 export const stateLabel = (s: string) => ({ Running: '进行中', Paused: '已暂停', NeedsHuman: '待人工处理', ReviewRequired: '待审核', Completed: '已完成', Failed: '失败', Cancelled: '已取消' } as Record<string,string>)[s] || s
 export interface Operation {
   capability: string; operation: string; title: string; description: string; input_kinds: string[]; platforms: string[]

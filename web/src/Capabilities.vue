@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { AlertTriangle, ChevronDown, ChevronUp, PackageOpen, Puzzle, RefreshCw, Trash2, Users } from 'lucide-vue-next'
+import { AlertTriangle, ChevronDown, ChevronUp, Hammer, Play, Puzzle, RefreshCw, ShoppingBag, Trash2, Users } from 'lucide-vue-next'
+import MarketPane from './MarketPane.vue'
+import MakePane from './MakePane.vue'
 import { api, explain, request, type BuiltinCapability, type Capability } from './api'
 import { render } from './render'
 
 const emit = defineEmits<{ back: [] }>()
-const rows = ref<Capability[]>(), builtins = ref<BuiltinCapability[]>(), busy = ref(false), error = ref(''), notice = ref(''), pick = ref<HTMLInputElement>()
+const rows = ref<Capability[]>(), builtins = ref<BuiltinCapability[]>(), busy = ref(false), error = ref(''), notice = ref('')
 const openId = ref(''), readmeFor = ref(''), builtinOpen = ref('')
+const tab = ref<'market' | 'installed' | 'make'>('market'), focus = ref('')
+function manage(id: string) { focus.value = id; tab.value = 'market' }
 const current = computed(() => rows.value?.find(c => c.id === openId.value))
 const builtinCurrent = computed(() => builtins.value?.find(b => b.id === builtinOpen.value))
 async function load() {
@@ -20,19 +24,6 @@ async function run(fn: () => Promise<void>) {
   try { await fn() } catch(e) { error.value = explain(e); await load().catch(() => {}) } finally { busy.value = false }
 }
 const act = (path: string, body: object, done: string) => run(async () => { rows.value = await (await request(`capabilities/${path}`, body)).json(); notice.value = done })
-async function install(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  await run(async () => {
-    const form = new FormData()
-    form.append('package', file)
-    rows.value = await (await request('capabilities/install', form)).json()
-    notice.value = `已安装 ${file.name}，默认禁用。请核对来源、入口和权限后再授权、启用。`
-    const added = rows.value?.find(c => !openId.value && c.root.includes(file.name.replace(/\.zip$/i, '')))
-    if (added) openId.value = added.id
-  })
-  if (pick.value) pick.value.value = ''
-}
 function source(c: Capability) { return c.root.replace(/[\\/]/g, '/').split('/').slice(-2).join('/') }
 function remove(c: Capability) {
   if (confirm(`卸载 ${c.id}？授权记录会一并清除，能力目录本身不会被删除。`)) act(`${c.id}/uninstall`, {}, `已卸载 ${c.id}。`)
@@ -50,15 +41,20 @@ function toggleEnabled(c: Capability) {
 
 <template>
   <section class="caps">
-    <div class="row heading"><h1><Puzzle/> 能力管理</h1><span class="spacer"></span>
-      <input hidden ref="pick" type="file" accept=".zip" @change="install">
-      <button :disabled="busy" @click="pick?.click()"><PackageOpen/> 从 ZIP 安装</button>
+    <div class="row heading"><h1><Puzzle/> 能力市场</h1><span class="spacer"></span>
       <button :disabled="busy" @click="run(load)"><RefreshCw/> 刷新</button></div>
-    <p>能力是独立安装目录中的可执行程序，按协议 v1 接收一次 JSON 请求并交回产物。启用只允许新调用，授权按清单逐项发放。点能力名称查看它做什么、需要哪些权限、哪些数字人在用。</p>
+    <nav class="tabs" aria-label="能力页面">
+      <button :class="{ on: tab === 'market' }" @click="tab = 'market'"><ShoppingBag/> 市场</button>
+      <button :class="{ on: tab === 'installed' }" @click="tab = 'installed'"><Puzzle/> 已安装 <small v-if="rows">{{ rows.length }}</small></button>
+      <button :class="{ on: tab === 'make' }" @click="tab = 'make'"><Hammer/> 自己制作</button>
+    </nav>
     <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
     <p v-if="!rows && !error">正在读取已安装能力…</p>
 
-    <template v-if="rows">
+    <MarketPane v-if="rows && tab === 'market'" :installed="rows" :focus="focus" @changed="run(load)" @manage="manage" @busy="(v: boolean) => { busy = v; if (!v) run(load) }" />
+    <MakePane v-else-if="tab === 'make' && rows" :installed="rows" />
+
+    <template v-if="rows && tab === 'installed'">
       <h2 class="section">外部能力 <small>{{ rows.length }} 个已安装</small></h2>
       <div v-if="!rows.length" class="pane empty-caps">
         <h3>尚未安装外部能力</h3>
@@ -110,6 +106,7 @@ aip capability list</pre></div>
           <div class="row actions">
             <label class="switch"><input type="checkbox" :checked="current.enabled" :disabled="busy || !!current.issues.length" @change="toggleEnabled(current)"> {{ current.enabled ? '已启用' : '已禁用' }}</label>
             <span class="spacer"></span>
+            <button :disabled="busy" @click="manage(current.id)"><Play/> 去市场试运行</button>
             <button :disabled="busy" @click="remove(current)"><Trash2/> 卸载</button>
           </div>
         </div>
@@ -137,6 +134,10 @@ aip capability list</pre></div>
 .heading h1 { display: flex; align-items: center; gap: 10px; margin: 0 }
 .heading h1 svg { color: var(--green) }
 .caps > p { color: #456459; margin: 14px 0 20px }
+.tabs { display: flex; gap: 6px; margin: 14px 0 16px; border-bottom: 1px solid var(--line) }
+.tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; cursor: pointer; color: #456459; font: inherit; display: flex; align-items: center; gap: 6px }
+.tabs button.on { color: #1a433a; border-bottom-color: var(--green); font-weight: 600 }
+.tabs small { font-size: 12px }
 .section { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 12px; font-size: 18px }
 .section small { color: #456459; font-weight: 400; font-size: 13px }
 .empty-caps { margin-bottom: 16px }
