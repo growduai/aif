@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { ArrowUp, BookUser, Box, Clapperboard, Download, GitBranch, History, Images, MessageCircle, Plus, Upload, Blocks } from 'lucide-vue-next'
+import { ArrowUp, BookUser, Box, Clapperboard, Download, GitBranch, History, Images, MessageCircle, Plus, Upload, Blocks, Layers } from 'lucide-vue-next'
 import { api, date, explain, portrait, request, stream, type Detail, type Home, type Message, type Person } from './api'
 import Workshop from './Workshop.vue'
 import PersonCapabilities from './PersonCapabilities.vue'
+import Overview from './Overview.vue'
 import { render } from './render'
 
 const props = defineProps<{ home: Home; person: Person; reload: () => Promise<void> }>()
 const emit = defineEmits<{ busy: [value: boolean]; models: [] }>()
 const id = props.person.person_id, path = `people/${id}`
-const tabs = [['对话', MessageCircle], ['人格', BookUser], ['素材', Images], ['制作', Clapperboard], ['能力', Blocks], ['版本', GitBranch]] as const
-const tab = ref('对话'), detail = ref<Detail>(), busy = ref(false), error = ref(''), notice = ref('')
+const tabs = [['构成', Layers], ['对话', MessageCircle], ['人格', BookUser], ['素材', Images], ['制作', Clapperboard], ['能力', Blocks], ['版本', GitBranch]] as const
+const tab = ref('构成'), detail = ref<Detail>(), busy = ref(false), error = ref(''), notice = ref('')
 const sessions = computed(() => props.home.sessions.filter(s => s.person_id === id))
 const cid = ref(''), model = ref('mock'), draft = ref(''), persona = ref(''), note = ref('')
 const messages = ref<Message[]>([]), log = ref<HTMLElement>(), upload = ref<HTMLInputElement>()
@@ -172,6 +173,7 @@ function download() {
         <div class="list"><div v-for="a in detail.assets" :key="a.id" class="row"><small>{{ kinds[a.kind] || a.kind }}</small>{{ a.name || a.id }}<span class="spacer"></span><small>{{ date(a.date) }}</small></div></div>
       </div>
       <Workshop v-if="tab==='制作'" :person="person" :detail="detail" :reload="reload" @busy="busy = $event" />
+      <Overview v-if="tab==='构成'" :person="person" :detail="detail" :reload="reload" @go="tab=$event" @busy="busy=$event" />
       <PersonCapabilities v-if="tab==='能力'" :person="id" :reload="reload" @busy="busy=$event" />
       <div v-if="tab==='版本'" class="pane">
         <div class="row"><h2>版本记录</h2><small><GitBranch/>{{ detail.person.current_branch }}</small></div>
