@@ -5,7 +5,9 @@ use tower::ServiceExt;
 const HOST: &str = "127.0.0.1:17701";
 async fn setup() -> (tempfile::TempDir, Router) {
     let root = tempfile::tempdir().unwrap();
-    let app = router(root.path().into(), HOST.into()).await.unwrap();
+    let app = router(root.path().into(), HOST.parse().unwrap())
+        .await
+        .unwrap();
     (root, app)
 }
 async fn call(app: &Router, path: &str, body: Option<Vec<u8>>, status: StatusCode) -> Vec<u8> {
@@ -74,6 +76,50 @@ async fn embedded_home_and_local_access_only() {
 }
 
 #[tokio::test]
+async fn lan_bind_accepts_ip_literal_hosts_only() {
+    let root = tempfile::tempdir().unwrap();
+    let bound: SocketAddr = "0.0.0.0:17701".parse().unwrap();
+    let app = router(root.path().into(), bound).await.unwrap();
+    // 绑定 0.0.0.0：同源 IP 通过；域名（DNS 重绑定）、跨站、端口不符一律 403。
+    for (host, origin, expected) in [
+        (
+            "192.168.1.10:17701",
+            "http://192.168.1.10:17701",
+            StatusCode::OK,
+        ),
+        ("127.0.0.1:17701", "http://127.0.0.1:17701", StatusCode::OK),
+        (
+            "evil.invalid:17701",
+            "http://evil.invalid:17701",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "192.168.1.10:17701",
+            "http://other.invalid:17701",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "192.168.1.10:17702",
+            "http://192.168.1.10:17702",
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let req = Request::builder()
+            .uri("/api/home")
+            .header("host", host)
+            .header("origin", origin)
+            .header("x-aif", "1")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            expected,
+            "{host} / {origin}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn stream_resume_same_name_isolation_and_restart() {
     let (root, app) = setup().await;
     let a = person(&app).await;
@@ -117,7 +163,9 @@ async fn stream_resume_same_name_isolation_and_restart() {
     .await;
     call(&app, &format!("{a}/chat"), Some(next), StatusCode::OK).await;
     drop(app);
-    let reopened = router(root.path().into(), HOST.into()).await.unwrap();
+    let reopened = router(root.path().into(), HOST.parse().unwrap())
+        .await
+        .unwrap();
     let rows = json_call(&reopened, &format!("{a}/messages/{cid}"), Value::Null).await;
     assert_eq!(rows.as_array().unwrap().len(), 4);
     assert_eq!(rows[3]["content"], "[mock] echo: 继续");

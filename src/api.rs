@@ -1,4 +1,8 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use aip::{
     app,
@@ -99,7 +103,7 @@ impl Workspace {
     }
 }
 
-pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, AipError> {
+pub async fn router(root: PathBuf, bound: SocketAddr) -> std::result::Result<Router, AipError> {
     if !workspace::db_path(&root).exists() {
         if root.exists() && std::fs::read_dir(&root)?.next().is_some() {
             return Err(AipError::Usage(
@@ -264,15 +268,30 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         )
         .fallback(get(static_file))
         .with_state(Arc::new(Workspace { root, pool }))
-        .layer(middleware::from_fn_with_state(host, local_only)))
+        .layer(middleware::from_fn_with_state(bound, local_only)))
 }
 
-async fn local_only(State(host): State<String>, req: Request, next: Next) -> Response {
+/// Host 须是 IP 字面量且端口一致；绑定具体地址时还须与该地址相同。
+/// 绑定 0.0.0.0 时接受任意 IP，但拒绝域名，防止 DNS 重绑定绕过同源校验。
+fn host_matches(bound: SocketAddr, value: &str) -> bool {
+    let Ok(addr) = value.parse::<SocketAddr>() else {
+        // 浏览器在默认端口 80 省略端口；IPv6 带方括号。
+        return bound.port() == 80 && value.trim_matches(['[', ']']).parse::<IpAddr>().is_ok();
+    };
+    addr.port() == bound.port() && (bound.ip().is_unspecified() || addr.ip() == bound.ip())
+}
+
+async fn local_only(State(bound): State<SocketAddr>, req: Request, next: Next) -> Response {
     let headers = req.headers();
-    let origin = format!("http://{host}");
     let api = req.uri().path().starts_with("/api/");
-    let host_ok = headers.get(header::HOST).is_some_and(|h| h == &host);
-    let origin_ok = headers.get(header::ORIGIN).is_none_or(|h| h == &origin);
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    let host_ok = host.is_some_and(|h| host_matches(bound, h));
+    // Origin 须与已核验的 Host 同源，阻止跨站写操作。
+    let origin_ok = match (headers.get(header::ORIGIN), host) {
+        (None, _) => true,
+        (Some(o), Some(h)) => o == format!("http://{h}").as_str(),
+        (Some(_), None) => false,
+    };
     let marker_ok = !api || headers.get("x-aif").is_some_and(|h| h == "1");
     let post_ok = req.method() != Method::POST || headers.contains_key(header::ORIGIN);
     if !(host_ok && origin_ok && marker_ok && post_ok) {
