@@ -389,3 +389,101 @@ pub(super) async fn check(
     .map_err(usage_error)?;
     Ok(Json(detail_inner(&ws, &id, &tid).await?))
 }
+
+/// 已配置账号的元信息，不含 secret。
+pub(super) async fn accounts(State(ws): State<Shared>) -> Data {
+    Ok(Json(json!(app::accounts::list(&ws.root)?)))
+}
+
+/// multipart：`source`、`step`、`index`、`account`、可选 `title`、`cover`（png/jpg）。
+/// 从已审核的 article_bundle 创建公众号草稿任务；凭据由任务引擎注入，不经过浏览器。
+pub(super) async fn submit(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    mut multipart: Multipart,
+) -> Data {
+    let mut fields: std::collections::BTreeMap<String, String> = Default::default();
+    let mut cover_ext = String::new();
+    let mut cover: Option<Bytes> = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| invalid("上传内容不完整。"))?
+    {
+        match field.name() {
+            Some("cover") => {
+                // 保留上传文件的后缀，库按扩展名校验封面格式。
+                cover_ext = field
+                    .file_name()
+                    .unwrap_or("")
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                cover = Some(
+                    field
+                        .bytes()
+                        .await
+                        .map_err(|_| invalid("上传内容不完整。"))?,
+                );
+            }
+            Some(name) => {
+                fields.insert(
+                    name.into(),
+                    field
+                        .text()
+                        .await
+                        .map_err(|_| invalid("上传内容不完整。"))?,
+                );
+            }
+            None => {}
+        }
+    }
+    let cover = cover
+        .filter(|c| !c.is_empty() && c.len() <= 2 * 1024 * 1024)
+        .ok_or_else(|| invalid("请选择不超过 2 MiB 的封面图。"))?;
+    let source = target(fields.get("source").map(String::as_str).unwrap_or_default())?;
+    let step = target(fields.get("step").map(String::as_str).unwrap_or_default())?;
+    let index: usize = fields
+        .get("index")
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| invalid("产物序号无效。"))?;
+    let dir = tempfile::tempdir().map_err(|_| {
+        Error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "临时文件操作失败。".into(),
+        )
+    })?;
+    let cover_path = dir.path().join(format!(
+        "cover.{}",
+        if matches!(cover_ext.as_str(), "png" | "jpg" | "jpeg") {
+            cover_ext.as_str()
+        } else {
+            "img"
+        }
+    ));
+    tokio::fs::write(&cover_path, &cover)
+        .await
+        .map_err(io_error)?;
+    let _guard = ws.lock()?;
+    ws.person(&id).await?;
+    let (tid, _state, _intent) = app::publish::create_submit_task(
+        &ws.pool,
+        &ws.root,
+        &id,
+        app::publish::SubmitRequest {
+            source_task: source,
+            source_step: step,
+            artifact_index: index,
+            account: fields
+                .get("account")
+                .map(String::as_str)
+                .unwrap_or_default(),
+            title: fields.get("title").map(String::as_str),
+            cover: &cover_path,
+        },
+    )
+    .await
+    .map_err(usage_error)?;
+    Ok(Json(detail_inner(&ws, &id, &tid).await?))
+}

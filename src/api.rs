@@ -21,6 +21,7 @@ use sqlx::SqlitePool;
 mod capabilities;
 mod chat;
 mod files;
+mod production;
 mod studio;
 mod tasks;
 #[cfg(test)]
@@ -107,10 +108,16 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         app::open_workspace(&root).await?
     };
     let upload_limit = DefaultBodyLimit::max(32 * 1024 * 1024);
+    let install_limit = DefaultBodyLimit::max(64 * 1024 * 1024);
     Ok(Router::new()
         .route("/api/home", get(home))
         .route("/api/operations", get(tasks::operations))
+        .route("/api/accounts", get(tasks::accounts))
         .route("/api/capabilities", get(capabilities::get))
+        .route(
+            "/api/capabilities/install",
+            post(capabilities::install).layer(install_limit),
+        )
         .route(
             "/api/capabilities/{id}/enabled",
             post(capabilities::set_enabled),
@@ -159,8 +166,20 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         .route("/api/people/{id}/tasks/{tid}/revise", post(tasks::revise))
         .route("/api/people/{id}/tasks/check", post(tasks::check))
         .route(
+            "/api/people/{id}/tasks/submit",
+            post(tasks::submit).layer(upload_limit),
+        )
+        .route(
             "/api/people/{id}/tasks/article",
             post(tasks::article).layer(upload_limit),
+        )
+        .route(
+            "/api/people/{id}/tasks/production",
+            post(production::create).layer(upload_limit),
+        )
+        .route(
+            "/api/people/{id}/productions/{pid}/resume",
+            post(production::resume),
         )
         .route(
             "/api/people/{id}/tasks/{tid}/artifacts/{step}/{index}",

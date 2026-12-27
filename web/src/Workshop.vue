@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, History, Upload } from 'lucide-vue-next'
-import { date, explain, request, type Detail, type Operation, type Person, type Studio, type TaskDetail as TaskDetailData } from './api'
+import { date, explain, request, type Capability, type Detail, type Operation, type Person, type Studio, type TaskDetail as TaskDetailData } from './api'
 import TaskDetail from './TaskDetail.vue'
 
 const props = defineProps<{ person: Person; detail: Detail; reload: () => Promise<void> }>()
@@ -14,6 +14,13 @@ const provider = ref(''), model = ref(''), voice = ref(''), prompt = ref(''), fi
 const note = ref(''), importRole = ref<Role>('voice'), openTask = ref('')
 const ops = ref<Operation[]>([]), articleTitle = ref(''), articleFiles = ref<FileList>(), articlePick = ref<HTMLInputElement>()
 const articleOp = computed(() => ops.value.find(o => o.capability === 'aid' && o.operation === 'article.adapt'))
+const caps = ref<Capability[]>([]), prodTitle = ref(''), prodFile = ref<File>(), prodPick = ref<HTMLInputElement>()
+const aiv = computed(() => caps.value.find(c => c.id === 'aiv'))
+// 与 CLI `aip production create` 的前提一致：aiv 已安装、启用、清单无问题并授予全部声明权限
+const aivReady = computed(() => {
+  const v = aiv.value
+  return !!v && v.enabled && !v.issues.length && v.operations.includes('script.propose') && v.permissions.every(p => v.granted.includes(p))
+})
 const labels = { voice: '声音', portrait: '形象', brand: '品牌名', logo: '标识', intro: '片头', outro: '片尾' }
 const channel: Record<string,string> = { brand: 'chat', voice: 'tts', portrait: 'image', logo: 'image', intro: 'video', outro: 'video' }
 const accept: Record<Role,string> = { voice: '.wav,.mp3', portrait: '.png', brand: '.txt', logo: '.png', intro: '.mp4', outro: '.mp4' }
@@ -30,10 +37,16 @@ async function run(fn: () => Promise<void>) {
 async function loadTasks() {
   tasks.value = await (await request(`${path}/tasks`)).json()
 }
+async function loadProductions() {
+  productions.value = await (await request(`${path}/productions`)).json()
+}
+// 任务动作会改变制作阶段（接受口播稿、完成任务），列表一起刷新
+async function reloadLists() { await loadTasks(); await loadProductions() }
 async function load() {
   data.value = await (await request(`${path}/studio`)).json()
   ops.value = await (await request('operations')).json()
-  productions.value = await (await request(`${path}/productions`)).json()
+  caps.value = await (await request('capabilities')).json()
+  await loadProductions()
   tasks.value = await (await request(`${path}/tasks`)).json()
 }
 async function preview() {
@@ -89,12 +102,40 @@ function createArticle() {
   })
 }
 function onArticlePick(e: Event) { articleFiles.value = (e.target as HTMLInputElement).files ?? undefined }
+// 新建制作：来源文档 → aiv script.propose，口播稿进入任务详情的审核
+function createProduction() {
+  const f = prodFile.value
+  if (!f) return
+  run(async () => {
+    const form = new FormData()
+    if (prodTitle.value.trim()) form.append('title', prodTitle.value.trim())
+    form.append('file', f)
+    const r = await (await request(`${path}/tasks/production`, form)).json()
+    prodTitle.value = ''; prodFile.value = undefined
+    if (prodPick.value) prodPick.value.value = ''
+    await reloadLists(); openTask.value = r.script_task_id
+    notice.value = '制作已创建，口播稿任务正在运行。'
+  })
+}
+function onProductionPick(e: Event) { prodFile.value = (e.target as HTMLInputElement).files?.[0] }
+// 继续：推进到下一个人工门，由服务端决定打开哪个任务
+function resumeProduction(pid: string) {
+  run(async () => {
+    const r = await (await request(`${path}/productions/${pid}/resume`, {})).json()
+    await reloadLists()
+    if (r.open_task) openTask.value = r.open_task
+    notice.value = `制作已推进到「${stage(r.production.stage)}」。` + (!r.open_task && r.resume.next_action ? ` 下一步：${r.resume.next_action}` : '')
+  })
+}
 function save() {
   run(async () => { await apply(`${path}/studio/save`, { message: note.value }); note.value = ''; notice.value = '已保存人物提交。' })
 }
 function onPick(e: Event) { file.value = (e.target as HTMLInputElement).files?.[0] }
 const states: Record<string,string> = { Running: '进行中', Paused: '已暂停', NeedsHuman: '待人工处理', ReviewRequired: '待审核', Completed: '已完成', Failed: '失败', Cancelled: '已取消' }
 function state(s: unknown) { return states[s as string] || s }
+const stages: Record<string,string> = { script: '口播', narration: '配音', storyboard: '分镜', render: '渲染', review: '成片复核', exported: '已导出' }
+const pstatus: Record<string,string> = { active: '进行中', paused: '已暂停', completed: '已完成' }
+function stage(s: unknown) { return stages[s as string] || s }
 </script>
 
 <template>
@@ -146,8 +187,18 @@ function state(s: unknown) { return states[s as string] || s }
     </section>
     <section class="panel">
       <h3>制作记录</h3>
-      <div class="list"><div v-for="p in productions" :key="p.production_id" class="row"><small>{{ p.title }}</small>{{ p.stage }} · {{ p.status }}<span class="spacer"></span><small>{{ date(p.updated_at) }}</small></div>
-        <p v-if="!productions.length">暂无制作记录。在 CLI 中用 aip production create 开始。</p></div>
+      <form v-if="aiv" class="row wrap article" @submit.prevent="createProduction">
+        <template v-if="aivReady">
+          <input aria-label="制作标题" v-model="prodTitle" maxlength="200" placeholder="标题，留空为「统一制作」">
+          <input hidden ref="prodPick" type="file" accept=".md,.txt" @change="onProductionPick">
+          <button type="button" @click="prodPick?.click()"><Upload/> {{ prodFile ? prodFile.name : '选择来源文档' }}</button>
+          <button class="primary" :disabled="busy || !prodFile">新建制作</button>
+          <small>选一篇 .md 或 .txt，aiv 据此生成口播稿并进入审核。审核通过后点「继续」，依次进入配音、分镜和渲染，每一步都由人工确认。</small>
+        </template>
+        <small v-else>制作任务需要 aiv 能力已启用并授予全部权限。{{ aiv.issues.length ? '当前能力有缺失项，见「能力管理」。' : '请在「能力管理」中启用并授权。' }}</small>
+      </form>
+      <div class="list"><div v-for="p in productions" :key="p.production_id" class="row"><small>{{ p.title }}</small>{{ stage(p.stage) }} · {{ pstatus[p.status] || p.status }}<span class="spacer"></span><small>{{ date(p.updated_at) }}</small><button v-if="p.status !== 'completed'" class="plain" :disabled="busy" @click="resumeProduction(p.production_id)">继续</button></div>
+        <p v-if="!productions.length">暂无制作记录。{{ aivReady ? '在上方新建制作。' : '安装并启用 aiv 后可在此新建，或在 CLI 中用 aip production create 开始。' }}</p></div>
       <h3>任务</h3>
       <form v-if="articleOp" class="row wrap article" @submit.prevent="createArticle">
         <template v-if="articleOp.ready">
@@ -161,7 +212,7 @@ function state(s: unknown) { return states[s as string] || s }
       </form>
       <div class="list"><button v-for="t in tasks" :key="t.task_id as string" class="row task-row" :aria-current="openTask===t.task_id" @click="openTask = openTask===t.task_id ? '' : (t.task_id as string)"><small>{{ t.title }}</small>{{ state(t.state) }}{{ t.stop_reason ? ' · ' + t.stop_reason : '' }}<span class="spacer"></span><small>{{ (t.task_id as string).slice(-8) }}</small></button>
         <p v-if="!tasks.length">暂无任务。在 CLI 中用 aip task create 开始。</p></div>
-      <TaskDetail v-if="openTask" :key="openTask" :person="id" :task="openTask" @busy="busy=$event" @close="openTask=''" @changed="loadTasks" @open="openTask = $event" />
+      <TaskDetail v-if="openTask" :key="openTask" :person="id" :task="openTask" @busy="busy=$event" @close="openTask=''" @changed="reloadLists" @open="openTask = $event" />
     </section>
   </div>
 </template>

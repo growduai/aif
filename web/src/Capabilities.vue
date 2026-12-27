@@ -1,10 +1,21 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { AlertTriangle, Puzzle, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { AlertTriangle, PackageOpen, Puzzle, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { api, explain, request, type Capability } from './api'
 
 const emit = defineEmits<{ back: [] }>()
-const rows = ref<Capability[]>(), busy = ref(false), error = ref(''), notice = ref('')
+async function install(e: Event) {
+  const file = (e.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  await run(async () => {
+    const form = new FormData()
+    form.append('package', file)
+    rows.value = await (await request('capabilities/install', form)).json()
+    notice.value = `已安装 ${file.name}，默认禁用。请核对来源、入口和权限后再授权、启用。`
+  })
+  if (pick.value) pick.value.value = ''
+}
+const rows = ref<Capability[]>(), busy = ref(false), error = ref(''), notice = ref(''), pick = ref<HTMLInputElement>()
 async function load() { rows.value = await api<Capability[]>('capabilities') }
 async function run(fn: () => Promise<void>) {
   if (busy.value) return
@@ -27,13 +38,15 @@ function toggle(c: Capability, p: string) {
 <template>
   <section class="caps">
     <div class="row heading"><h1><Puzzle/> 能力管理</h1><span class="spacer"></span>
+      <input hidden ref="pick" type="file" accept=".zip" @change="install">
+      <button :disabled="busy" @click="pick?.click()"><PackageOpen/> 从 ZIP 安装</button>
       <button :disabled="busy" @click="run(load)"><RefreshCw/> 刷新</button></div>
     <p>能力是独立安装目录中的可执行程序，按协议 v1 接收一次 JSON 请求并交回产物。启用只允许新调用，授权按清单逐项发放。</p>
     <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
     <p v-if="!rows && !error">正在读取已安装能力…</p>
     <div v-if="rows && !rows.length" class="pane empty-caps">
       <h2>尚未安装能力</h2>
-      <p>安装需要本机目录，请在终端执行，然后回到本页授权和启用。标准包的能力位于包内 extensions 目录。</p>
+      <p>把能力目录（含 capability.toml）打成 ZIP，用右上角「从 ZIP 安装」上传；它会解到工作区 <code>extensions/&lt;id&gt;</code>，默认禁用。也可以在终端执行：</p>
       <pre>aip capability install &lt;能力目录&gt;
 aip capability list</pre>
     </div>

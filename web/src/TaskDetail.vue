@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { X } from 'lucide-vue-next'
-import { explain, request, stateLabel, type Artifact, type TaskDetail } from './api'
+import { Upload, X } from 'lucide-vue-next'
+import { api, explain, request, stateLabel, type Account, type Artifact, type TaskDetail } from './api'
 
 const props = defineProps<{ person: string; task: string }>()
 const emit = defineEmits<{ busy: [value: boolean]; close: []; changed: []; open: [task: string] }>()
@@ -9,6 +9,7 @@ const data = ref<TaskDetail>(), busy = ref(false), error = ref(''), notice = ref
 const note = ref(''), body = ref(''), mode = ref<'' | 'return' | 'revise'>('')
 const report = ref('')
 const reportSummary = ref('')
+const accounts = ref<Account[]>([]), submitFor = ref<Artifact>(), submitAccount = ref(''), submitTitle = ref(''), cover = ref<File>(), coverPick = ref<HTMLInputElement>()
 const checkFor = ref<Artifact>(), platform = ref('wechat'), account = ref(''), visibility = ref('public')
 const state = computed(() => data.value?.task.state || '')
 function can(a: string) { return !!data.value?.actions.includes(a) && !busy.value }
@@ -23,9 +24,14 @@ async function apply(path: string, payload: object, done: string) {
 async function openArtifact(a: Artifact, download: boolean) {
   await run(async () => {
     const blob = await (await request(`people/${props.person}/tasks/${props.task}/artifacts/${a.step}/${a.index}`)).blob()
-    if (a.kind === 'check_report' && !download) {
+    if ((a.kind === 'check_report' || a.kind === 'publish_receipt') && !download) {
       report.value = await blob.text()
-      try { const r = JSON.parse(report.value); reportSummary.value = r.publishable ? `可以发布：${r.platform} 的 ${r.blocking?.length ?? 0} 项阻塞均已通过。` : `暂不能发布：${(r.blocking || []).join('、')}${r.effect === 'none' ? '。本次只做了检查，没有上传或发布。' : ''}` } catch { reportSummary.value = '' }
+      try {
+        const r = JSON.parse(report.value)
+        reportSummary.value = r.state === 'draft_created' ? `草稿已创建（media_id ${r.media_id}）。请到公众号后台确认后发布。`
+          : r.state === 'draft' ? `草稿仍在后台（${r.title || r.media_id}），未群发。`
+          : r.publishable ? `可以发布：${r.platform} 的检查项均已通过。` : `暂不能发布：${(r.blocking || []).join('、')}${r.effect === 'none' ? '。本次只做了检查，没有上传或发布。' : ''}`
+      } catch { reportSummary.value = '' }
       return
     }
     const url = URL.createObjectURL(blob)
@@ -46,6 +52,27 @@ async function runCheck() {
     emit('changed'); emit('open', next.task.task_id)
   }, '已创建分发检查任务。')
 }
+const wechatAccounts = computed(() => accounts.value.filter(a => a.platform === 'wechat'))
+function startSubmit(a: Artifact) {
+  submitFor.value = a
+  submitAccount.value = wechatAccounts.value[0]?.id || ''
+  submitTitle.value = (data.value?.task.title || '').replace(/^(图文适配|公众号草稿) · /, '')
+}
+function onCover(e: Event) { cover.value = (e.target as HTMLInputElement).files?.[0] }
+async function runSubmit() {
+  const a = submitFor.value
+  const file = cover.value
+  if (!a || !file) return
+  await run(async () => {
+    const form = new FormData()
+    form.append('source', props.task); form.append('step', a.step); form.append('index', String(a.index))
+    form.append('account', submitAccount.value); form.append('title', submitTitle.value.trim()); form.append('cover', file)
+    const next = await (await request(`people/${props.person}/tasks/submit`, form)).json() as TaskDetail
+    submitFor.value = undefined; cover.value = undefined
+    if (coverPick.value) coverPick.value.value = ''
+    emit('changed'); emit('open', next.task.task_id)
+  }, '已提交创建草稿。')
+}
 function accept() {
   const sha = data.value?.review?.sha256
   if (!confirm(sha ? '接受这版口播稿？接受后任务完成，录音与后续产物以这一版为准。' : '接受审核？接受后任务完成。')) return
@@ -55,6 +82,7 @@ function cancel() {
   if (confirm('取消任务？未完成的步骤不会再执行。')) apply('cancel', {}, '已取消。')
 }
 onMounted(() => run(async () => {
+  accounts.value = await api<Account[]>('accounts').catch(() => [])
   data.value = await (await request(`people/${props.person}/tasks/${props.task}`)).json()
   body.value = data.value?.review?.body || ''
 }))
@@ -81,9 +109,10 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
         <ul class="artifacts">
           <li v-for="a in data.artifacts" :key="a.step + a.index"><code>{{ a.kind }}</code><span :title="a.sha256">{{ a.path }}</span>
             <button v-if="a.kind==='preview'" @click="openArtifact(a, false)">打开预览</button>
-            <button v-else-if="a.kind==='check_report'" @click="openArtifact(a, false)">{{ report ? '重新查看' : '查看' }}</button>
+            <button v-else-if="a.kind==='check_report' || a.kind==='publish_receipt'" @click="openArtifact(a, false)">{{ report ? '重新查看' : '查看' }}</button>
             <button v-else class="plain" @click="openArtifact(a, true)">下载</button>
-            <button v-if="state==='Completed' && ['article_bundle','video'].includes(a.kind)" @click="startCheck(a)">分发前检查</button></li>
+            <button v-if="state==='Completed' && ['article_bundle','video'].includes(a.kind)" @click="startCheck(a)">分发前检查</button>
+            <button v-if="state==='Completed' && a.kind==='article_bundle'" @click="startSubmit(a)">创建公众号草稿</button></li>
         </ul>
         <form v-if="checkFor" class="row wrap check" @submit.prevent="runCheck">
           <input aria-label="平台" v-model="platform" required maxlength="40" list="platforms">
@@ -96,6 +125,18 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
         </form>
         <p v-if="report" class="stop">{{ reportSummary }}</p>
         <pre v-if="report" class="report">{{ report }}</pre>
+        <form v-if="submitFor" class="row wrap check" @submit.prevent="runSubmit">
+          <template v-if="wechatAccounts.length">
+            <select aria-label="公众号账号" v-model="submitAccount"><option v-for="a in wechatAccounts" :key="a.id" :value="a.id">{{ a.id }} · {{ a.appid }}</option></select>
+            <input aria-label="草稿标题" v-model="submitTitle" required maxlength="64" placeholder="草稿标题">
+            <input hidden ref="coverPick" type="file" accept=".png,.jpg,.jpeg" @change="onCover">
+            <button type="button" @click="coverPick?.click()"><Upload/> {{ cover ? cover.name : '选择封面' }}</button>
+            <button class="primary" :disabled="busy || !cover || !submitTitle.trim()">创建草稿</button>
+            <small>会在公众号后台新建一篇草稿并返回 media_id，不会群发。封面作为临时素材上传。</small>
+          </template>
+          <small v-else>还没有配置公众号账号。在终端运行 <code>aip capability account set wechat main --appid &lt;appid&gt;</code>，按提示粘贴 secret，然后刷新。</small>
+          <button type="button" @click="submitFor = undefined">取消</button>
+        </form>
       </template>
       <template v-if="data.review">
         <h4>口播稿 · 第 {{ data.review.revision }} 版 <span :class="['badge', data.review.status]">{{ data.review.status }}</span></h4>

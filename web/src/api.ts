@@ -21,6 +21,7 @@ export interface Operation {
   capability: string; operation: string; title: string; description: string; input_kinds: string[]; platforms: string[]
   external: string; review: boolean; installed: boolean; ready: boolean
 }
+export interface Account { platform: string; id: string; appid: string; note: string; updated_at: string }
 export interface Artifact { step: string; index: number; kind: string; path: string; sha256: string }
 export interface TaskDetail {
   task: { task_id: string; title: string; goal: string; state: string; stop_reason: string | null

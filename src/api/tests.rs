@@ -516,3 +516,185 @@ async fn operations_registry_and_article_task_validation() {
     )
     .await;
 }
+
+/// 假 aiv：按协议 v1 回一个 kind=script 的产物。Windows 用 cmd 调 PowerShell，其余平台用 sh。
+fn fake_aiv(root: &std::path::Path) -> std::path::PathBuf {
+    let cap = root.join("extensions").join("aiv");
+    let bin = cap.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    #[cfg(windows)]
+    let entry = {
+        std::fs::write(bin.join("aiv.cmd"), "@echo off\r\npowershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%~dp0aiv.ps1\"\r\n").unwrap();
+        std::fs::write(bin.join("aiv.ps1"), r##"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$payload = [Console]::In.ReadToEnd()
+$rid = [regex]::Match($payload, '"request_id":"([^"]*)"').Groups[1].Value
+New-Item -ItemType Directory -Force -Path out | Out-Null
+$body = "# Script" + [char]10 + [char]10 + "Fixture narration script." + [char]10
+[IO.File]::WriteAllText((Join-Path (Get-Location) 'out/script.md'), $body, [Text.UTF8Encoding]::new($false))
+$sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes((Join-Path (Get-Location) 'out/script.md')))).Replace('-','').ToLower()
+[Console]::Out.Write('{"protocol":1,"request_id":"' + $rid + '","ok":true,"artifacts":[{"kind":"script","path":"out/script.md","sha256":"' + $sha + '"}]}')
+"##).unwrap();
+        "bin/aiv.cmd"
+    };
+    #[cfg(not(windows))]
+    let entry = {
+        let path = bin.join("aiv");
+        std::fs::write(&path, r##"#!/bin/sh
+payload=$(cat)
+rid=$(printf '%s' "$payload" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+mkdir -p out
+printf '# Script\n\nFixture narration script.\n' > out/script.md
+if command -v sha256sum >/dev/null 2>&1; then sha=$(sha256sum out/script.md | cut -d' ' -f1); else sha=$(shasum -a 256 out/script.md | cut -d' ' -f1); fi
+printf '{"protocol":1,"request_id":"%s","ok":true,"artifacts":[{"kind":"script","path":"out/script.md","sha256":"%s"}]}' "$rid" "$sha"
+"##).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        "bin/aiv"
+    };
+    std::fs::write(
+        cap.join("capability.toml"),
+        format!("id=\"aiv\"\nversion=\"0.0.0-test\"\nprotocol=1\nentry=\"{entry}\"\noperations=[\"script.propose\"]\npermissions=[\"input.read\",\"output.write\"]\n"),
+    )
+    .unwrap();
+    cap
+}
+
+#[tokio::test]
+async fn production_create_review_and_resume_with_fake_aiv() {
+    let (root, app) = setup().await;
+    let base = person(&app).await;
+    // multipart：字段名、可选文件名、内容
+    let form = |fields: &[(&str, Option<&str>, &[u8])]| {
+        let mut body = vec![];
+        for (name, file, bytes) in fields {
+            body.extend_from_slice(
+                format!("--b\r\nContent-Disposition: form-data; name=\"{name}\"").as_bytes(),
+            );
+            if let Some(file) = file {
+                body.extend_from_slice(format!("; filename=\"{file}\"").as_bytes());
+            }
+            body.extend_from_slice(b"\r\nContent-Type: application/octet-stream\r\n\r\n");
+            body.extend_from_slice(bytes);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(b"--b--\r\n");
+        body
+    };
+    async fn send(app: &Router, path: &str, body: Vec<u8>) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .uri(path)
+            .method("POST")
+            .header("host", HOST)
+            .header("origin", format!("http://{HOST}"))
+            .header("x-aif", "1")
+            .header("content-type", "multipart/form-data; boundary=b")
+            .body(Body::from(body))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let code = res.status();
+        let bytes = to_bytes(res.into_body(), 4 * 1024 * 1024).await.unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+    let create = format!("{base}/tasks/production");
+    let doc = "# 标题\n\n正文。\n".as_bytes();
+    // 输入校验先于能力检查：类型、字数、空内容
+    for bad in [
+        form(&[("file", Some("cover.png"), b"\x89PNG")]),
+        form(&[("max_chars", None, b"abc"), ("file", Some("a.md"), doc)]),
+        form(&[("file", Some("a.md"), b"   ")]),
+        form(&[]),
+    ] {
+        assert_eq!(send(&app, &create, bad).await.0, StatusCode::BAD_REQUEST);
+    }
+    // 未安装 aiv：404 并说明原因
+    let (code, body) = send(&app, &create, form(&[("file", Some("brief.md"), doc)])).await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("aiv"));
+
+    let cap_dir = fake_aiv(root.path());
+    let pool = app::open_workspace(root.path()).await.unwrap();
+    let cap = app::capability::load(&cap_dir).unwrap();
+    app::capability::install(&pool, &cap).await.unwrap();
+    app::capability::set_enabled(&pool, "aiv", true)
+        .await
+        .unwrap();
+    for permission in ["input.read", "output.write"] {
+        app::capability::grant_installed(&pool, "aiv", permission, "user")
+            .await
+            .unwrap();
+    }
+    let caps = json_call(&app, "/api/capabilities", Value::Null).await;
+    assert_eq!(caps[0]["enabled"], true, "{caps}");
+    assert_eq!(caps[0]["issues"], json!([]));
+
+    // 新建制作：口播任务运行到待审核，审稿快照来自能力回执
+    let (code, created) = send(
+        &app,
+        &create,
+        form(&[
+            ("title", None, "产品介绍".as_bytes()),
+            ("file", Some("brief.md"), doc),
+        ]),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{created}");
+    assert_eq!(created["task_state"], "ReviewRequired", "{created}");
+    assert_eq!(created["source_name"], "brief.md");
+    let tid = created["script_task_id"].as_str().unwrap();
+    // 同一来源已有进行中的制作 → 409
+    assert_eq!(
+        send(&app, &create, form(&[("file", Some("brief.md"), doc)]))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let detail = json_call(&app, &format!("{base}/tasks/{tid}"), Value::Null).await;
+    assert_eq!(detail["review"]["status"], "pending", "{detail}");
+    assert!(detail["review"]["body"]
+        .as_str()
+        .unwrap()
+        .contains("Fixture"));
+    assert!(detail["actions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("accept")));
+    let list = json_call(&app, &format!("{base}/productions"), Value::Null).await;
+    assert_eq!(list[0]["stage"], "script", "{list}");
+    assert_eq!(list[0]["title"], "产品介绍");
+    assert_eq!(list[0]["script_task_id"], tid);
+    let pid = list[0]["production_id"].as_str().unwrap();
+
+    // 接受口播稿后继续：没有配音候选时停在配音阶段，不自动生成
+    let accepted = json_call(
+        &app,
+        &format!("{base}/tasks/{tid}/accept"),
+        json!({"sha256": detail["review"]["sha256"]}),
+    )
+    .await;
+    assert_eq!(accepted["task"]["state"], "Completed", "{accepted}");
+    let resumed = json_call(&app, &format!("{base}/productions/{pid}/resume"), json!({})).await;
+    assert_eq!(resumed["production"]["stage"], "narration", "{resumed}");
+    assert_eq!(resumed["open_task"], Value::Null);
+    assert!(resumed["resume"]["next_action"]
+        .as_str()
+        .unwrap()
+        .contains("narration"));
+    let list = json_call(&app, &format!("{base}/productions"), Value::Null).await;
+    assert_eq!(list[0]["stage"], "narration");
+    // 字幕字数非法、制作不存在
+    call(
+        &app,
+        &format!("{base}/productions/{pid}/resume"),
+        Some(br#"{"subtitle_chars":0}"#.to_vec()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    call(
+        &app,
+        &format!("{base}/productions/missing/resume"),
+        Some(b"{}".to_vec()),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    pool.close().await;
+}

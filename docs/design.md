@@ -6,7 +6,7 @@
 
 首页顶部的「能力管理」列出已安装能力的版本、来源目录、入口、操作与权限，可逐项授权或撤销、启用或禁用、卸载。安装需要本机目录，只在 CLI 执行。目录被移动、清单被修改或平台不匹配时，页面显示缺失项并禁用操作，只保留卸载。
 
-「制作」页下方的任务列表可点开详情，查看步骤、校验结果和口播稿，并按服务端给出的动作退回、修订、接受、暂停或取消；创建任务仍在 CLI。{nl}{nl}人物页分为对话、人格、素材、制作、版本。宽屏对话使用左侧历史、右侧消息；窄屏改用会话选择器。发送键为 Enter，Shift+Enter 换行，中文输入法组词期间不发送。模型回复按 Markdown 渲染：`web/src/render.ts` 用 marked 转换后经 DOMPurify 清理，禁止脚本、样式、表单、内嵌框架和 svg，链接只放行 http(s) 与相对地址并统一 `rel="noopener noreferrer nofollow"`，图片只放行相对地址与 `data:image/`，外链图片替换为文字说明。页面 CSP 仍作为第二道防线。流式输出时每次增量都重新渲染整段。数学公式不渲染，保持原文。人格编辑不自动发布，离开人物页会丢弃未发布文本；发布不等于创建人物快照。
+「制作」页下方的任务列表可点开详情，查看步骤、校验结果和口播稿，并按服务端给出的动作退回、修订、接受、暂停或取消；图文任务和 AIV 制作可在页面创建，其他任务的创建仍在 CLI。{nl}{nl}人物页分为对话、人格、素材、制作、版本。宽屏对话使用左侧历史、右侧消息；窄屏改用会话选择器。发送键为 Enter，Shift+Enter 换行，中文输入法组词期间不发送。模型回复按 Markdown 渲染：`web/src/render.ts` 用 marked 转换后经 DOMPurify 清理，禁止脚本、样式、表单、内嵌框架和 svg，链接只放行 http(s) 与相对地址并统一 `rel="noopener noreferrer nofollow"`，图片只放行相对地址与 `data:image/`，外链图片替换为文字说明。页面 CSP 仍作为第二道防线。流式输出时每次增量都重新渲染整段。数学公式不渲染，保持原文。人格编辑不自动发布，离开人物页会丢弃未发布文本；发布不等于创建人物快照。
 
 ## 代码边界
 
@@ -24,6 +24,7 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 - `src/api/studio.rs` 是 CLI `aip presentation studio` 和向导的 Web 入口，每个写操作都直接调用 `app::studio::run` 的同一个 `Action`，不在 Web 层复制确认、引用校验或保存逻辑。候选内容只按对象哈希读取。制作记录和任务列表只读。不接受服务器文件路径。文件经进程私有临时目录交给库。素材原名仅作为备注；持久数据由 AIP 对象库保存。人物包检查体积、目录结构和 ID 后由 `app::exchange` 校验、导入或导出。导出的是分支头，不包含未提交内容、对话、密钥或独立登记素材。导入不等同于完整历史还原。
 
 - `src/api/tasks.rs` 的图文任务直接调用 `app::adapt::create_article_task`：库负责声明输入摘要、暂存文件、调用 aid 和审核门，AIF 只收集用户选择的文件。产物只按任务步骤登记的路径读取并复核摘要。
+- `src/api/production.rs` 直接调用 `app::production` 的 create 与 resume，与 CLI `aip production create/resume` 同一套步骤、审核门和回执：页面只收集来源文件（.md/.txt，8 MiB 内，保留原文件名）并传入标题和字数上限；resume 返回制作记录和最需要人工处理的任务。是否可新建以能力报告为准（aiv 已安装、启用、无缺失项并授予全部声明权限），不在 Web 层重复判断。配音候选生成和成片导出仍在 CLI。
 - `src/api/tasks.rs` 调用 `app::task` 的 show、pause、cancel、accept_checked 和 `app::script_review::review`。页面只渲染 `actions` 里列出的按钮，动作后返回同一份详情，状态变化以服务端为准。{nl}- `src/api/capabilities.rs` 直接调用 `app::capability` 的启停、授权、撤销、卸载和只读报告 `report`。报告由库逐项容错生成，AIF 不写 SQL。
 - `src/api/files.rs` 只接收用户选择的字节，不接受服务器文件路径。文件经进程私有临时目录交给库。素材原名仅作为备注；持久数据由 AIP 对象库保存。人物包检查体积、目录结构和 ID 后由 `app::exchange` 校验、导入或导出。导出的是分支头，不包含未提交内容、对话、密钥或独立登记素材。导入不等同于完整历史还原。
 
@@ -49,6 +50,8 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 | GET | `people/{id}/productions`、`people/{id}/tasks` | 制作记录与任务列表 |
 | GET | `people/{id}/tasks/{tid}` | 任务步骤、校验结果、口播稿审阅版本和服务端算出的允许动作 `actions` |{nl}| POST | `people/{id}/tasks/{tid}/pause`、`cancel` | 运行中暂停；非终态取消 |{nl}| POST | `people/{id}/tasks/{tid}/accept` | 口播任务传 `{sha256}` 且必须等于当前待审稿；无口播稿的审核任务传 `{{}}` |{nl}| POST | `people/{id}/tasks/{tid}/return`、`revise` | `{{note}}` 退回待审稿；`{{body}}` 在退回后保存新一版待审稿 |{nl}| GET | `operations` | 已登记操作（能力、输入形态、平台、外部影响、是否审核）与本工作区是否可用 |
 | POST | `people/{id}/tasks/article` | multipart：`platform`、可选 `title`、多个 `file`；一篇 .md/.txt 加最多 20 张图，单文件 32 MiB，合计 128 MiB。保留原文件名 |
+| POST | `people/{id}/tasks/production` | multipart：可选 `title`（200 字内）、可选 `max_chars`（1–10000，默认 20）、恰好一个 `file`（.md/.txt，UTF-8，8 MiB 内）。创建制作记录并运行口播草稿任务，返回 `production_id`、`script_task_id`、`task_state`；aiv 未安装或未启用返回 404，同一来源已有进行中的制作返回 409 |
+| POST | `people/{id}/productions/{pid}/resume` | `{subtitle_chars?}`：推进到下一个人工门，返回 `resume`（库的结果）、`production`（制作记录）和 `open_task`（待人工处理的任务 ID，可空） |
 | POST | `people/{id}/tasks/check` | `{source,step,index,platform,account,visibility,title?}`：从已完成任务的登记产物创建只读的分发检查任务，产物按摘要复核后暂存 |
 | GET | `people/{id}/tasks/{tid}/artifacts/{step}/{index}` | 按能力响应登记的路径与摘要复核后返回产物；预览以严格 CSP 和 sandbox 返回，其他类型作为下载 |
 | GET | `capabilities` | 已安装能力的版本、来源、入口、操作、权限、已授权项和缺失项 |
@@ -64,6 +67,7 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 3. 发布人格、登记一张自有图片、保存版本、导出 `.aip` 并在原工作区导入。两张卡片 ID 不同，副本可查看已发布人格，不显示原会话。
 4. 本地测试服务模拟 Ollama `/api/chat`：检查请求含已发布人格、分块中文及末帧正文完整，检查失败不自动重发。无需真实密钥。让模拟回复包含标题、列表、表格、代码块以及 `<script>`、`javascript:` 链接、带 `onerror` 的外链图片、`<iframe>`、内联 `style`：页面应渲染前四项、移除后五项，不发起任何远端请求。
 9. 对已完成的图文任务点「分发前检查」，填账号引用：生成检查任务，`check_report` 顶部给出「暂不能发布：platform_limits」这样的人话摘要，下方是原始报告；任务详情切换时必须重新加载。
+10. 安装并启用 aiv 后，在「制作记录」选一篇 .md 新建制作：出现口播任务并进入待审核，详情显示口播稿可退回、修订、接受；接受后点「继续」，记录阶段依次变为配音、分镜、渲染，每次都停在对应任务的人工门。未安装或未授权 aiv 时表单显示原因，不提供提交。
 8. 安装并启用 aid 后，在「制作」页选一篇 .md 和一张图新建图文任务：任务进入待审核，产物列出 article_bundle 与 preview，预览可在新窗口打开，下载得到 ZIP。移走图片再试，任务应失败并显示 ASSET_MISSING。
 7. 在 CLI 创建并运行一个带审核步骤的任务，在「制作」页点开任务：核对步骤与校验结果，接受后状态变为已完成且不再出现动作。口播任务的退回、修订、接受按同一入口验证。{nl}6. 在 CLI 安装一个能力后打开「能力管理」：核对来源、入口和操作，授予一项权限并启用，再撤销和禁用。移走能力目录后刷新，应显示缺失项且只能卸载。
 5. 在「制作」页依次导入 WAV、PNG、单行品牌名、PNG、MP4、MP4 并逐项确认，检查预览与首页计数；跳步导入应被拒绝。选回历史候选后再次确认，最后保存提交并在「版本」中看到记录。
