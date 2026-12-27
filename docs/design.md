@@ -6,7 +6,7 @@
 
 首页顶部的「能力管理」列出已安装能力的版本、来源目录、入口、操作与权限，可逐项授权或撤销、启用或禁用、卸载。安装可以上传能力目录的 ZIP（解到工作区 extensions），也可以在 CLI 指定目录。安装在工作区，加载在人物：新人物默认加载全部内置能力、不加载外部能力；升级前已安装的能力对已有人物视为已加载。「制作」页的图文任务、制作表单只在该人物加载了对应能力时出现。目录被移动、清单被修改或平台不匹配时，页面显示缺失项并禁用操作，只保留卸载。
 
-「制作」页下方的任务列表可点开详情，查看步骤、校验结果和口播稿，并按服务端给出的动作退回、修订、接受、暂停或取消；图文任务和 AIV 制作可在页面创建，其他任务的创建仍在 CLI。{nl}{nl}人物页首项是「构成」：五张卡片对应人格、声音、图像、视频、能力，按已发布人格、工作室各步 valid 和已加载能力计算完成度，并给出下一步。创建对话框第一步是人格，写了即发布。其后是对话、人格、素材、制作、能力、版本。宽屏对话使用左侧历史、右侧消息；窄屏改用会话选择器。发送键为 Enter，Shift+Enter 换行，中文输入法组词期间不发送。模型回复按 Markdown 渲染：`web/src/render.ts` 用 marked 转换后经 DOMPurify 清理，禁止脚本、样式、表单、内嵌框架和 svg，链接只放行 http(s) 与相对地址并统一 `rel="noopener noreferrer nofollow"`，图片只放行相对地址与 `data:image/`，外链图片替换为文字说明。页面 CSP 仍作为第二道防线。流式输出时每次增量都重新渲染整段。数学公式不渲染，保持原文。人格编辑不自动发布，离开人物页会丢弃未发布文本；发布不等于创建人物快照。
+「制作」页下方的任务列表可点开详情，查看步骤、校验结果和口播稿，并按服务端给出的动作退回、修订、接受、暂停、继续或取消；任务停在待人工处理时，可在待执行步骤上「补填证据」（必须提供 JSON 证据）或「允许重试」（需确认未产生副作用），再继续执行；图文任务和 AIV 制作可在页面创建，其他任务的创建仍在 CLI。{nl}{nl}人物页首项是「构成」：五张卡片对应人格、声音、图像、视频、能力，按已发布人格、工作室各步 valid 和已加载能力计算完成度，并给出下一步。创建对话框第一步是人格，写了即发布。其后是对话、人格、素材、制作、能力、版本。宽屏对话使用左侧历史、右侧消息；窄屏改用会话选择器。发送键为 Enter，Shift+Enter 换行，中文输入法组词期间不发送。模型回复按 Markdown 渲染：`web/src/render.ts` 用 marked 转换后经 DOMPurify 清理，禁止脚本、样式、表单、内嵌框架和 svg，链接只放行 http(s) 与相对地址并统一 `rel="noopener noreferrer nofollow"`，图片只放行相对地址与 `data:image/`，外链图片替换为文字说明。页面 CSP 仍作为第二道防线。流式输出时每次增量都重新渲染整段。数学公式不渲染，保持原文。人格编辑不自动发布，离开人物页会丢弃未发布文本；发布不等于创建人物快照。
 
 ## 代码边界
 
@@ -48,7 +48,9 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 | POST | `people/{id}/studio/select`、`people/{id}/studio/confirm` | `{role,candidate}` 选回历史候选或确认当前候选 |
 | POST | `people/{id}/studio/save` | `{message}` 六项有效后保存人物提交 |
 | GET | `people/{id}/productions`、`people/{id}/tasks` | 制作记录与任务列表 |
-| GET | `people/{id}/tasks/{tid}` | 任务步骤、校验结果、口播稿审阅版本和服务端算出的允许动作 `actions` |{nl}| POST | `people/{id}/tasks/{tid}/pause`、`cancel` | 运行中暂停；非终态取消 |{nl}| POST | `people/{id}/tasks/{tid}/accept` | 口播任务传 `{sha256}` 且必须等于当前待审稿；无口播稿的审核任务传 `{{}}` |{nl}| POST | `people/{id}/tasks/{tid}/return`、`revise` | `{{note}}` 退回待审稿；`{{body}}` 在退回后保存新一版待审稿 |{nl}| GET | `operations` | 已登记操作（能力、输入形态、平台、外部影响、是否审核）与本工作区是否可用 |
+| GET | `people/{id}/tasks/{tid}` | 任务步骤、校验结果、口播稿审阅版本和服务端算出的允许动作 `actions`（Paused 给 `resume`；NeedsHuman/ReviewRequired 且有可回填步骤时给 `resolve`） |{nl}| POST | `people/{id}/tasks/{tid}/pause`、`cancel` | 运行中暂停；非终态取消 |
+| POST | `people/{id}/tasks/{tid}/resume` | 继续已暂停的任务（与 CLI `aip task resume` 相同用例），返回运行后的任务详情 |
+| POST | `people/{id}/tasks/{tid}/resolve` | `{step, confirm: true, output_refs: {…}}` 人工核实后回填证据，或 `{step, reset: true}` 核实无副作用后允许重试；仅 NeedsHuman/ReviewRequired，confirm 与 reset 二选一；回填后任务转 Paused |{nl}| POST | `people/{id}/tasks/{tid}/accept` | 口播任务传 `{sha256}` 且必须等于当前待审稿；无口播稿的审核任务传 `{{}}` |{nl}| POST | `people/{id}/tasks/{tid}/return`、`revise` | `{{note}}` 退回待审稿；`{{body}}` 在退回后保存新一版待审稿 |{nl}| GET | `operations` | 已登记操作（能力、输入形态、平台、外部影响、是否审核）与本工作区是否可用 |
 | POST | `people/{id}/tasks/article` | multipart：`platform`、可选 `title`、多个 `file`；一篇 .md/.txt 加最多 20 张图，单文件 32 MiB，合计 128 MiB。保留原文件名 |
 | POST | `people/{id}/tasks/production` | multipart：可选 `title`（200 字内）、可选 `max_chars`（1–10000，默认 20）、恰好一个 `file`（.md/.txt，UTF-8，8 MiB 内）。创建制作记录并运行口播草稿任务，返回 `production_id`、`script_task_id`、`task_state`；aiv 未安装或未启用返回 404，同一来源已有进行中的制作返回 409 |
 | POST | `people/{id}/productions/{pid}/resume` | `{subtitle_chars?}`：推进到下一个人工门，返回 `resume`（库的结果）、`production`（制作记录）和 `open_task`（待人工处理的任务 ID，可空） |

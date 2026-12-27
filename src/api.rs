@@ -168,6 +168,8 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         .route("/api/people/{id}/tasks/{tid}", get(tasks::detail))
         .route("/api/people/{id}/tasks/{tid}/pause", post(tasks::pause))
         .route("/api/people/{id}/tasks/{tid}/cancel", post(tasks::cancel))
+        .route("/api/people/{id}/tasks/{tid}/resolve", post(tasks::resolve))
+        .route("/api/people/{id}/tasks/{tid}/resume", post(tasks::resume))
         .route("/api/people/{id}/tasks/{tid}/accept", post(tasks::accept))
         .route(
             "/api/people/{id}/tasks/{tid}/return",

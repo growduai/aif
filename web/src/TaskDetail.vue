@@ -8,6 +8,20 @@ const emit = defineEmits<{ busy: [value: boolean]; close: []; changed: []; open:
 const data = ref<TaskDetail>(), busy = ref(false), error = ref(''), notice = ref('')
 const note = ref(''), body = ref(''), mode = ref<'' | 'return' | 'revise'>('')
 const report = ref('')
+const resolveFor = ref(''), resolveRefs = ref('')
+const RESOLVE_DEFAULT = '{\n  "note": "人工核实：该步骤已在外部实际完成",\n  "verified_by": "user"\n}'
+function startResolve(step: string) { resolveFor.value = step; resolveRefs.value = RESOLVE_DEFAULT }
+async function runResolve() {
+  let refs: unknown
+  try { refs = JSON.parse(resolveRefs.value) } catch { error.value = '证据引用必须是合法 JSON。'; return }
+  if (!refs || typeof refs !== 'object' || Array.isArray(refs)) { error.value = '证据引用必须是 JSON 对象。'; return }
+  const s = resolveFor.value
+  await run(async () => { data.value = await (await request(`people/${props.person}/tasks/${props.task}/resolve`, { step: s, confirm: true, output_refs: refs })).json(); resolveFor.value = '' }, '已回填证据，任务转为已暂停；核对后点「继续执行」。')
+}
+async function runReset(step: string) {
+  if (!confirm('请确认这一步在外部确实没有产生任何副作用（未上传、未发布、未写入）。确认后步骤将回到待执行，下次继续时会重新执行。')) return
+  await run(async () => { data.value = await (await request(`people/${props.person}/tasks/${props.task}/resolve`, { step, reset: true })).json(); resolveFor.value = '' }, '已重置该步骤，任务转为已暂停；点「继续执行」重跑。')
+}
 const reportSummary = ref('')
 const accounts = ref<Account[]>([]), submitFor = ref<Artifact>(), submitAccount = ref(''), submitTitle = ref(''), cover = ref<File>(), coverPick = ref<HTMLInputElement>()
 const checkFor = ref<Artifact>(), platform = ref('wechat'), account = ref(''), visibility = ref('public')
@@ -110,7 +124,17 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
       <h4>步骤</h4>
       <ol class="steps-list">
         <li v-for="s in data.task.steps" :key="s.step_id"><code>{{ s.ordinal }}</code><strong>{{ s.kind }}</strong><span :class="['badge', s.status]">{{ s.status }}</span>
-          <small v-if="summary(s.verify_result)">校验 {{ summary(s.verify_result) }}</small><small v-else-if="summary(s.output_refs)">产物 {{ summary(s.output_refs) }}</small></li>
+          <small v-if="summary(s.verify_result)">校验 {{ summary(s.verify_result) }}</small><small v-else-if="summary(s.output_refs)">产物 {{ summary(s.output_refs) }}</small>
+          <template v-if="can('resolve') && ['pending', 'running', 'done'].includes(s.status)">
+            <button v-if="s.status !== 'done'" :class="{ plain: s.status !== 'pending' }" @click="startResolve(s.step_id)">已在外部完成，补填证据</button>
+            <button v-else class="plain" @click="startResolve(s.step_id)">修正证据引用</button>
+            <button v-if="s.status !== 'done'" class="plain" @click="runReset(s.step_id)">未执行，允许重试</button>
+          </template></li>
+        <li v-if="resolveFor" class="check">
+          <p class="hint">为步骤 <code>{{ resolveFor }}</code> 回填证据（JSON 对象，会写入 output_refs 并记入审计）。没有证据就不要放行；不确定请先去对应平台核实。</p>
+          <textarea v-model="resolveRefs" rows="5" aria-label="回填证据 JSON"></textarea>
+          <div class="row"><button class="primary" :disabled="busy" @click="runResolve">确认已执行并回填</button><button :disabled="busy" @click="resolveFor = ''">取消</button></div>
+        </li>
         <li v-if="!data.task.steps.length" class="none">还没有步骤记录。</li>
       </ol>
       <template v-if="data.artifacts.length">
@@ -164,6 +188,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
           <button v-if="can('return')" @click="mode='return'">退回修改</button>
           <button v-if="can('revise')" @click="mode='revise'">直接修订</button>
           <button v-if="can('pause')" @click="apply('pause', {}, '已暂停。')">暂停</button>
+          <button v-if="can('resume')" class="primary" @click="apply('resume', {}, '已继续执行。')">继续执行</button>
           <button v-if="can('cancel')" class="plain" @click="cancel">取消任务</button>
         </template>
       </div>
@@ -179,6 +204,8 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
 .goal { white-space: pre-wrap }
 .steps-list { list-style: none; padding: 0; margin: 0; font-size: 14px }
 .steps-list li { display: flex; gap: 12px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap }
+.steps-list li.check { display: block; border: 1px dashed var(--line) }
+.steps-list li.check textarea { width: 100%; margin: 6px 0 }
 .steps-list .none { border: 0; color: #456459 }
 .steps-list code { background: #fff; padding: 1px 6px; border-radius: 5px }
 .steps-list small { color: #456459; overflow-wrap: anywhere }

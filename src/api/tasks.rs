@@ -52,7 +52,16 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
             None => actions.push("accept"),
             _ => {}
         },
+        "Paused" => actions.push("resume"),
         _ => {}
+    }
+    if matches!(state, "NeedsHuman" | "ReviewRequired")
+        && info
+            .steps
+            .iter()
+            .any(|s| matches!(s.status.as_str(), "pending" | "running" | "done"))
+    {
+        actions.push("resolve");
     }
     if !matches!(state, "Completed" | "Cancelled" | "Failed") {
         actions.push("cancel");
@@ -66,6 +75,7 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
         }
     }
     Ok(json!({"task": info, "review": review, "actions": actions, "artifacts": artifacts}))
+    // resolvable 不单独下发：页面按 task.steps 的 status 判断哪些步骤可回填。
 }
 
 /// 已登记的产物：按能力响应里的摘要复核后返回，路径不接受浏览器给定。
@@ -552,4 +562,49 @@ pub(super) async fn set_person_capability(
     Ok(Json(json!(
         app::capability::person_report(&ws.pool, &p.person_id).await?
     )))
+}
+
+#[derive(Deserialize)]
+pub(super) struct Resolve {
+    step: String,
+    #[serde(default)]
+    confirm: bool,
+    #[serde(default)]
+    reset: bool,
+    #[serde(default)]
+    output_refs: Option<Value>,
+}
+
+/// 人工回填步骤结果：confirm 必须附证据；reset 表示核实副作用未落地、允许重试。
+/// 回填后任务转 Paused，由页面再发起 resume 继续。
+pub(super) async fn resolve(
+    State(ws): State<Shared>,
+    Path((id, tid)): Path<(String, String)>,
+    Json(input): Json<Resolve>,
+) -> Data {
+    if input.confirm == input.reset {
+        return Err(invalid("confirm 与 reset 必须且只能选一个。"));
+    }
+    let _guard = ws.lock()?;
+    ws.person(&id).await?;
+    let tid = target(&tid)?;
+    let step = target(&input.step)?;
+    app::task::resolve_step(&ws.pool, tid, step, input.confirm, input.output_refs)
+        .await
+        .map_err(usage_error)?;
+    Ok(Json(detail_inner(&ws, &id, tid).await?))
+}
+
+/// 继续已暂停的任务（与 CLI `aip task resume` 相同用例）。
+pub(super) async fn resume(
+    State(ws): State<Shared>,
+    Path((id, tid)): Path<(String, String)>,
+) -> Data {
+    let _guard = ws.lock()?;
+    ws.person(&id).await?;
+    let tid = target(&tid)?;
+    app::task::run(&ws.pool, &ws.root, tid)
+        .await
+        .map_err(usage_error)?;
+    Ok(Json(detail_inner(&ws, &id, tid).await?))
 }
