@@ -248,3 +248,11 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::result::Result
     }
     Ok(())
 }
+
+/// 内置能力目录：与外部能力一样可在管理页展开查看详细说明。
+async fn builtins() -> Result<Value> {
+    Ok(json!(app::catalog::BUILTINS))
+}
+pub(super) async fn builtins_get() -> Data {
+    Ok(Json(builtins().await?))
+}

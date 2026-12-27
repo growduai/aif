@@ -117,6 +117,10 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         .route("/api/accounts", get(tasks::accounts))
         .route("/api/capabilities", get(capabilities::get))
         .route(
+            "/api/capabilities/builtins",
+            get(capabilities::builtins_get),
+        )
+        .route(
             "/api/capabilities/install",
             post(capabilities::install).layer(install_limit),
         )

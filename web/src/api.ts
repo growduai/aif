@@ -15,7 +15,10 @@ export interface Candidate {
 export interface Capability {
   id: string; version: string; root: string; enabled: boolean; operations: string[]; entry: string | null
   permissions: string[]; granted: string[]; issues: string[]
+  name: string | null; summary: string; description: string; homepage: string | null; readme: string | null
+  operation_docs: Record<string, string>; permission_docs: Record<string, string>; loaded_by: string[]
 }
+export interface BuiltinCapability { id: string; title: string; description: string; details: string; core: boolean }
 export const stateLabel = (s: string) => ({ Running: '进行中', Paused: '已暂停', NeedsHuman: '待人工处理', ReviewRequired: '待审核', Completed: '已完成', Failed: '失败', Cancelled: '已取消' } as Record<string,string>)[s] || s
 export interface Operation {
   capability: string; operation: string; title: string; description: string; input_kinds: string[]; platforms: string[]
@@ -23,7 +26,7 @@ export interface Operation {
 }
 export interface PersonCapability {
   id: string; version: string; operations: string[]; permissions: string[]; granted: string[]; enabled: boolean; issues: string[]
-  loaded: boolean; ready: boolean; title: string | null; description: string | null; core: boolean; external: boolean
+  loaded: boolean; ready: boolean; title: string | null; description: string | null; core: boolean; external: boolean; details: string
 }
 export interface Account { platform: string; id: string; appid: string; note: string; updated_at: string }
 export interface Artifact { step: string; index: number; kind: string; path: string; sha256: string }
