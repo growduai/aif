@@ -1,4 +1,4 @@
-export interface Person { person_id: string; display_name: string; bio: string; current_branch: string }
+export interface Person { person_id: string; display_name: string; bio: string; current_branch: string; completion?: { done: number; total: number; next: string } }
 export interface Model { id: string; provider: string; model: string }
 export interface Session { conversation_id: string; person_id: string; model_profile: string; title: string; updated_at: string }
 export interface Home { workspace: string; people: Person[]; models: Model[]; sessions: Session[] }

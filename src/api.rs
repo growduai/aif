@@ -247,10 +247,36 @@ async fn home(State(ws): State<Shared>) -> Data {
         .filter(|m| m.id != "mock")
         .map(|m| json!({"id":m.id,"provider":m.provider,"model":m.model}))
         .collect();
+    let mut people = vec![];
+    for p in app::person::list(&ws.pool).await? {
+        let completion = completion(&ws, &p).await?;
+        people.push(json!({"person_id":p.person_id,"display_name":p.display_name,"bio":p.bio,"current_branch":p.current_branch,"completion":completion}));
+    }
     Ok(Json(
-        json!({"workspace":ws.root.file_name().unwrap_or_default().to_string_lossy(), "people":app::person::list(&ws.pool).await?,
+        json!({"workspace":ws.root.file_name().unwrap_or_default().to_string_lossy(), "people":people,
         "models":models, "sessions":app::conversation::list(&ws.pool,None).await?}),
     ))
+}
+
+/// 数字人构成：人格、声音、图像、视频、能力，各按完成条件计 1 分，并给出下一步。
+async fn completion(ws: &Workspace, p: &Person) -> Result<Value> {
+    let persona = revision(ws, &p.person_id).await?.is_some();
+    let studio = app::studio::run(&ws.pool, &ws.root, &p.person_id, &p.current_branch, app::studio::Action::Status).await?;
+    let steps = &studio["steps"];
+    let voice = app::studio::valid_candidate(&ws.root, steps, "voice").await;
+    let image = app::studio::valid_candidate(&ws.root, steps, "portrait").await
+        && app::studio::valid_candidate(&ws.root, steps, "logo").await
+        && app::studio::valid_candidate(&ws.root, steps, "brand").await;
+    let video = app::studio::valid_candidate(&ws.root, steps, "intro").await
+        && app::studio::valid_candidate(&ws.root, steps, "outro").await;
+    let caps = app::capability::person_report(&ws.pool, &p.person_id).await?;
+    let caps_done = caps.iter().any(|c| c.loaded && c.external);
+    let parts = [
+        ("人格", persona), ("声音", voice), ("图像", image), ("视频", video), ("能力", caps_done),
+    ];
+    let done = parts.iter().filter(|(_, d)| *d).count();
+    let next = parts.iter().find(|(_, d)| !*d).map(|(t, _)| *t).unwrap_or("");
+    Ok(json!({"done": done, "total": parts.len(), "next": next}))
 }
 
 #[derive(Deserialize)]
