@@ -175,6 +175,7 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         )
         .route("/api/people/{id}/tasks/{tid}/revise", post(tasks::revise))
         .route("/api/people/{id}/tasks/check", post(tasks::check))
+        .route("/api/people/{id}/tasks/status", post(tasks::publish_status))
         .route(
             "/api/people/{id}/tasks/submit",
             post(tasks::submit).layer(upload_limit),
@@ -258,10 +259,17 @@ async fn home(State(ws): State<Shared>) -> Data {
     ))
 }
 
-/// 数字人构成：人格、声音、图像、视频、能力，各按完成条件计 1 分，并给出下一步。
+/// 基础构成进度统计人格与表现素材；能力单独返回加载情况，因为能力是否就绪取决于具体任务。
 async fn completion(ws: &Workspace, p: &Person) -> Result<Value> {
     let persona = revision(ws, &p.person_id).await?.is_some();
-    let studio = app::studio::run(&ws.pool, &ws.root, &p.person_id, &p.current_branch, app::studio::Action::Status).await?;
+    let studio = app::studio::run(
+        &ws.pool,
+        &ws.root,
+        &p.person_id,
+        &p.current_branch,
+        app::studio::Action::Status,
+    )
+    .await?;
     let steps = &studio["steps"];
     let voice = app::studio::valid_candidate(&ws.root, steps, "voice").await;
     let image = app::studio::valid_candidate(&ws.root, steps, "portrait").await
@@ -270,13 +278,22 @@ async fn completion(ws: &Workspace, p: &Person) -> Result<Value> {
     let video = app::studio::valid_candidate(&ws.root, steps, "intro").await
         && app::studio::valid_candidate(&ws.root, steps, "outro").await;
     let caps = app::capability::person_report(&ws.pool, &p.person_id).await?;
-    let caps_done = caps.iter().any(|c| c.loaded && c.external);
     let parts = [
-        ("人格", persona), ("声音", voice), ("图像", image), ("视频", video), ("能力", caps_done),
+        ("人格", persona),
+        ("声音", voice),
+        ("图像", image),
+        ("视频", video),
     ];
     let done = parts.iter().filter(|(_, d)| *d).count();
-    let next = parts.iter().find(|(_, d)| !*d).map(|(t, _)| *t).unwrap_or("");
-    Ok(json!({"done": done, "total": parts.len(), "next": next}))
+    let next = parts
+        .iter()
+        .find(|(_, d)| !*d)
+        .map(|(t, _)| *t)
+        .unwrap_or("");
+    let loaded = caps.iter().filter(|c| c.loaded).count();
+    let external_loaded = caps.iter().filter(|c| c.loaded && c.external).count();
+    Ok(json!({"done": done, "total": parts.len(), "next": next,
+        "capabilities": {"loaded": loaded, "external_loaded": external_loaded}}))
 }
 
 #[derive(Deserialize)]

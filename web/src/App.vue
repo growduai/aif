@@ -98,7 +98,7 @@ function sessions(id: string) { return home.value!.sessions.filter(c => c.person
             <img :src="portrait(p.display_name)" alt="">
             <div class="card-body"><h2>{{ p.display_name }} <ArrowUpRight/></h2>
               <p>{{ p.bio || '还没有填写简介' }}</p>
-              <small v-if="p.completion"><i class="dot" :class="{ full: p.completion.done === p.completion.total }"></i> {{ p.completion.done }} / {{ p.completion.total }} 完整{{ p.completion.next ? ' · 下一步 ' + p.completion.next : '' }}</small>
+              <small v-if="p.completion"><i class="dot" :class="{ full: p.completion.done === p.completion.total }"></i> 基础构成 {{ p.completion.done }} / {{ p.completion.total }}{{ p.completion.next ? ' · 下一步 ' + p.completion.next : '' }}</small>
               <small><MessageCircle/> {{ sessions(p.person_id).length }} 个对话 <span class="spacer"></span>
                 {{ sessions(p.person_id)[0] ? date(sessions(p.person_id)[0].updated_at) : '尚未对话' }} · {{ p.person_id.slice(-5) }}</small>
             </div>

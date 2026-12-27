@@ -390,6 +390,36 @@ pub(super) async fn check(
     Ok(Json(detail_inner(&ws, &id, &tid).await?))
 }
 
+#[derive(Deserialize)]
+pub(super) struct StatusQuery {
+    source: String,
+    step: String,
+    index: usize,
+}
+
+/// 从已保存的公众号草稿回执发起只读状态查询。
+pub(super) async fn publish_status(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<StatusQuery>,
+) -> Data {
+    let _guard = ws.lock()?;
+    ws.person(&id).await?;
+    let (tid, _state) = app::publish::create_status_task(
+        &ws.pool,
+        &ws.root,
+        &id,
+        app::publish::StatusRequest {
+            source_task: target(&input.source)?,
+            source_step: target(&input.step)?,
+            artifact_index: input.index,
+        },
+    )
+    .await
+    .map_err(usage_error)?;
+    Ok(Json(detail_inner(&ws, &id, &tid).await?))
+}
+
 /// 已配置账号的元信息，不含 secret。
 pub(super) async fn accounts(State(ws): State<Shared>) -> Data {
     Ok(Json(json!(app::accounts::list(&ws.root)?)))

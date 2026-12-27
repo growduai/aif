@@ -28,8 +28,8 @@ async function openArtifact(a: Artifact, download: boolean) {
       report.value = await blob.text()
       try {
         const r = JSON.parse(report.value)
-        reportSummary.value = r.state === 'draft_created' ? `草稿已创建（media_id ${r.media_id}）。请到公众号后台确认后发布。`
-          : r.state === 'draft' ? `草稿仍在后台（${r.title || r.media_id}），未群发。`
+        reportSummary.value = r.state === 'draft_created' ? `草稿已创建：${r.title || '无标题'} · 账号 ${r.account || '未知'} · media_id ${r.media_id}。尚未群发。`
+          : r.state === 'draft' ? `草稿仍在后台：${r.title || r.media_id} · 账号 ${r.account || '未知'}。尚未群发。`
           : r.publishable ? `可以发布：${r.platform} 的检查项均已通过。` : `暂不能发布：${(r.blocking || []).join('、')}${r.effect === 'none' ? '。本次只做了检查，没有上传或发布。' : ''}`
       } catch { reportSummary.value = '' }
       return
@@ -52,6 +52,14 @@ async function runCheck() {
     emit('changed'); emit('open', next.task.task_id)
   }, '已创建分发检查任务。')
 }
+async function queryPublishStatus(a: Artifact) {
+  await run(async () => {
+    const next = await (await request(`people/${props.person}/tasks/status`, {
+      source: props.task, step: a.step, index: a.index,
+    })).json() as TaskDetail
+    emit('changed'); emit('open', next.task.task_id)
+  }, '已查询公众号草稿状态。')
+}
 const wechatAccounts = computed(() => accounts.value.filter(a => a.platform === 'wechat'))
 function startSubmit(a: Artifact) {
   submitFor.value = a
@@ -63,6 +71,7 @@ async function runSubmit() {
   const a = submitFor.value
   const file = cover.value
   if (!a || !file) return
+  if (!confirm(`即将把已审核图文和封面发送到公众号账号「${submitAccount.value}」，创建标题为「${submitTitle.value.trim()}」的草稿。此操作会上传内容，但不会群发。是否继续？`)) return
   await run(async () => {
     const form = new FormData()
     form.append('source', props.task); form.append('step', a.step); form.append('index', String(a.index))
@@ -110,6 +119,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
           <li v-for="a in data.artifacts" :key="a.step + a.index"><code>{{ a.kind }}</code><span :title="a.sha256">{{ a.path }}</span>
             <button v-if="a.kind==='preview'" @click="openArtifact(a, false)">打开预览</button>
             <button v-else-if="a.kind==='check_report' || a.kind==='publish_receipt'" @click="openArtifact(a, false)">{{ report ? '重新查看' : '查看' }}</button>
+            <button v-if="a.kind==='publish_receipt'" @click="queryPublishStatus(a)">查询草稿状态</button>
             <button v-else class="plain" @click="openArtifact(a, true)">下载</button>
             <button v-if="state==='Completed' && ['article_bundle','video'].includes(a.kind)" @click="startCheck(a)">分发前检查</button>
             <button v-if="state==='Completed' && a.kind==='article_bundle'" @click="startSubmit(a)">创建公众号草稿</button></li>
@@ -121,7 +131,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
           <select aria-label="可见范围" v-model="visibility"><option value="public">公开</option><option value="private">仅自己</option><option value="unlisted">不公开列出</option></select>
           <button class="primary" :disabled="busy || !account.trim()">开始检查</button>
           <button type="button" @click="checkFor = undefined">取消</button>
-          <small>只读检查：核对摘要、平台限额、账号引用和发布确认，不上传不发布。</small>
+          <small>只读检查：核对交付物摘要及当前已实现的检查项，不上传不发布；检查通过不代表平台最终接受。</small>
         </form>
         <p v-if="report" class="stop">{{ reportSummary }}</p>
         <pre v-if="report" class="report">{{ report }}</pre>

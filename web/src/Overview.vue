@@ -20,19 +20,19 @@ const video = computed(() => {
   if (parts.every(p => p?.valid)) return 'done'
   return parts.some(p => p?.candidate) ? 'draft' : 'none'
 })
-// 内置能力默认就在，不算「培养」；加载了至少一项外部能力才算完成这一部分。
+// 能力按任务需要加载，不参与基础构成进度。
 const externalCaps = computed(() => (caps.value || []).filter(c => c.loaded && c.external).length)
 const builtinCaps = computed(() => (caps.value || []).filter(c => c.loaded && !c.external && !c.core).length)
-const capabilities = computed(() => externalCaps.value ? 'done' : 'none')
 const cards = computed(() => [
   { key: 'persona', title: '人格', sub: '身份、性格、说话方式、行为边界。用第一人称写，发布后生效。', state: persona.value, tab: '人格', hint: props.detail.base ? `已发布 · ${props.detail.base.slice(-8)}` : '尚未发布' },
   { key: 'voice', title: '声音', sub: '试听样音，核对合成模型、音色、语速和音高。', state: voice.value, tab: '制作', hint: step('voice')?.valid ? '已确认' : step('voice')?.candidate ? '有候选待确认' : '未开始' },
   { key: 'image', title: '图像', sub: '主图、标识和品牌名。可从本地导入，也可授权外部生成后比较候选。', state: images.value, tab: '制作', hint: `${['portrait', 'logo', 'brand'].filter(k => step(k)?.valid).length} / 3 已确认` },
   { key: 'video', title: '视频', sub: '片头和片尾。引用了图像，上游改动后需要重新确认。', state: video.value, tab: '制作', hint: `${['intro', 'outro'].filter(k => step(k)?.valid).length} / 2 已确认` },
-  { key: 'caps', title: '能力', sub: '内置与外部能力按需加载，可以后期培养。', state: capabilities.value, tab: '能力', hint: externalCaps.value ? `${externalCaps.value} 项外部能力，内置 ${builtinCaps.value} 项` : `内置 ${builtinCaps.value} 项，还没有外部能力` },
+  { key: 'caps', title: '能力', sub: '按具体任务加载内置或外部能力；执行前还需满足安装、授权和启用条件。', state: 'ready', tab: '能力', hint: externalCaps.value ? `已加载 ${externalCaps.value} 项外部能力，${builtinCaps.value} 项可选内置能力` : `尚未加载外部能力 · ${builtinCaps.value} 项可选内置能力已加载` },
 ])
-const doneCount = computed(() => cards.value.filter(c => c.state === 'done').length)
-const next = computed(() => cards.value.find(c => c.state !== 'done'))
+const foundationalCards = computed(() => cards.value.filter(c => c.key !== 'caps'))
+const doneCount = computed(() => foundationalCards.value.filter(c => c.state === 'done').length)
+const next = computed(() => foundationalCards.value.find(c => c.state !== 'done'))
 const labels = { done: '已完成', draft: '进行中', none: '未开始' } as Record<string, string>
 onMounted(async () => {
   try {
@@ -47,15 +47,15 @@ onMounted(async () => {
   <section class="overview">
     <p role="alert" v-if="error">{{ error }}</p>
     <div class="progress">
-      <div class="bar"><i :style="{ width: (doneCount / 5 * 100) + '%' }"></i></div>
-      <strong>{{ doneCount }} / 5</strong><span>{{ doneCount === 5 ? '这是一个完整的数字人。声音、图像、视频和能力都可以继续打磨。' : `下一步：${next?.title}。` }}</span>
+      <div class="bar"><i :style="{ width: (doneCount / 4 * 100) + '%' }"></i></div>
+      <strong>{{ doneCount }} / 4</strong><span>{{ doneCount === 4 ? '人格与表现素材已齐备。能力按任务需要加载，之后仍可持续完善。' : `下一步：${next?.title}。` }}</span>
     </div>
     <div class="cards">
       <article v-for="c in cards" :key="c.key" :class="['card', c.state]">
-        <div class="head"><Check v-if="c.state === 'done'"/><CircleDashed v-else/><h3>{{ c.title }}</h3><span class="spacer"></span><small>{{ labels[c.state] }}</small></div>
+        <div class="head"><Check v-if="c.state === 'done'"/><Sparkles v-else-if="c.state === 'ready'"/><CircleDashed v-else/><h3>{{ c.title }}</h3><span class="spacer"></span><small>{{ c.state === 'ready' ? '按需加载' : labels[c.state] }}</small></div>
         <p>{{ c.sub }}</p>
         <small>{{ c.hint }}</small>
-        <button :class="c.state === 'done' ? 'plain' : 'primary'" @click="emit('go', c.tab)">{{ c.state === 'none' ? '开始' : '继续完善' }}<ArrowRight/></button>
+        <button :class="c.state === 'done' || c.state === 'ready' ? 'plain' : 'primary'" @click="emit('go', c.tab)">{{ c.state === 'none' ? '开始' : c.state === 'ready' ? '管理能力' : '继续完善' }}<ArrowRight/></button>
       </article>
     </div>
     <p class="tip"><Sparkles/> 随时可以去「对话」，不要求先完成全部五项。只想写稿的用户有人格就够；需要出镜或配音时再补声音、图像和视频。</p>
