@@ -623,6 +623,12 @@ async fn production_create_review_and_resume_with_fake_aiv() {
             .await
             .unwrap();
     }
+    // 外部能力安装后默认不加载给任何人物，这里显式加载给测试人物
+    for p in app::person::list(&pool).await.unwrap() {
+        app::capability::set_person(&pool, &p.person_id, "aiv", true)
+            .await
+            .unwrap();
+    }
     let caps = json_call(&app, "/api/capabilities", Value::Null).await;
     assert_eq!(caps[0]["enabled"], true, "{caps}");
     assert_eq!(caps[0]["issues"], json!([]));
@@ -697,4 +703,80 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     )
     .await;
     pool.close().await;
+}
+
+#[tokio::test]
+async fn person_capabilities_bind_builtin_and_external() {
+    let (_root, app) = setup().await;
+    let base = person(&app).await;
+    let caps = json_call(&app, &format!("{base}/capabilities"), Value::Null).await;
+    let arr = caps.as_array().unwrap();
+    assert!(
+        arr.iter().all(|c| c["external"] == false),
+        "no external installed"
+    );
+    assert_eq!(
+        arr.iter().filter(|c| c["loaded"] == true).count(),
+        9,
+        "{caps}"
+    );
+    // 基本能力不能卸下
+    call(
+        &app,
+        &format!("{base}/capabilities/aip.persona"),
+        Some(br#"{"enabled":false}"#.to_vec()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    // 卸下工作室后导入被拒，再加载恢复
+    let caps = json_call(
+        &app,
+        &format!("{base}/capabilities/aip.studio"),
+        json!({"enabled": false}),
+    )
+    .await;
+    assert_eq!(
+        caps.as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "aip.studio")
+            .unwrap()["ready"],
+        false
+    );
+    let recipe = multipart(&[
+        (
+            "recipe",
+            "application/json",
+            br#"{"role":"voice","provider":"local","model":"import","prompt":"x","voice_id":"v"}"#,
+        ),
+        ("file", "application/octet-stream", b"RIFFxxxxWAVEfmt "),
+    ]);
+    call(
+        &app,
+        &format!("{base}/studio/import"),
+        Some(recipe),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    json_call(
+        &app,
+        &format!("{base}/capabilities/aip.studio"),
+        json!({"enabled": true}),
+    )
+    .await;
+    // 非法 ID
+    call(
+        &app,
+        &format!("{base}/capabilities/Bad%20id"),
+        Some(br#"{"enabled":true}"#.to_vec()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    call(
+        &app,
+        &format!("{base}/capabilities/nope.unknown"),
+        Some(br#"{"enabled":true}"#.to_vec()),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
 }

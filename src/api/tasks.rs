@@ -487,3 +487,39 @@ pub(super) async fn submit(
     .map_err(usage_error)?;
     Ok(Json(detail_inner(&ws, &id, &tid).await?))
 }
+
+/// 人物视角的能力清单：内置能力与已安装的外部能力，带该人物是否加载。
+pub(super) async fn person_capabilities(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
+    let p = ws.person(&id).await?;
+    Ok(Json(json!(
+        app::capability::person_report(&ws.pool, &p.person_id).await?
+    )))
+}
+
+#[derive(Deserialize)]
+pub(super) struct Loaded {
+    enabled: bool,
+}
+pub(super) async fn set_person_capability(
+    State(ws): State<Shared>,
+    Path((id, cap)): Path<(String, String)>,
+    Json(input): Json<Loaded>,
+) -> Data {
+    // 能力 ID 允许点号（内置能力形如 aip.studio），其余与 safe_id 一致。
+    if cap.is_empty()
+        || cap.len() > 64
+        || !cap.bytes().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_' | b'.')
+        })
+    {
+        return Err(invalid("能力 ID 无效。"));
+    }
+    let _guard = ws.lock()?;
+    let p = ws.person(&id).await?;
+    app::capability::set_person(&ws.pool, &p.person_id, &cap, input.enabled)
+        .await
+        .map_err(usage_error)?;
+    Ok(Json(json!(
+        app::capability::person_report(&ws.pool, &p.person_id).await?
+    )))
+}

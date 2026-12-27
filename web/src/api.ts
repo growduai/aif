@@ -21,6 +21,10 @@ export interface Operation {
   capability: string; operation: string; title: string; description: string; input_kinds: string[]; platforms: string[]
   external: string; review: boolean; installed: boolean; ready: boolean
 }
+export interface PersonCapability {
+  id: string; version: string; operations: string[]; permissions: string[]; granted: string[]; enabled: boolean; issues: string[]
+  loaded: boolean; ready: boolean; title: string | null; description: string | null; core: boolean; external: boolean
+}
 export interface Account { platform: string; id: string; appid: string; note: string; updated_at: string }
 export interface Artifact { step: string; index: number; kind: string; path: string; sha256: string }
 export interface TaskDetail {

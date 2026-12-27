@@ -49,6 +49,8 @@ impl From<AipError> for Error {
             AipError::Busy(_) => Error(StatusCode::CONFLICT, "工作区正在写入，请稍后再试。".into()),
             // 库内 Usage 均为面向用户的校验提示，不含供应商原始错误。
             AipError::Usage(s) => Error(StatusCode::BAD_REQUEST, s),
+            // 人物未加载能力等策略拒绝也是面向用户的提示。
+            AipError::PolicyDenied(s) => Error(StatusCode::BAD_REQUEST, s),
             AipError::PersonMissing(_) | AipError::ConversationMissing(_) => missing(),
             AipError::ConfigMissing(_) => invalid("模型配置不可用，请检查工作区配置。"),
             _ => {
@@ -155,6 +157,14 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         )
         .route("/api/people/{id}/productions", get(studio::productions))
         .route("/api/people/{id}/tasks", get(studio::tasks))
+        .route(
+            "/api/people/{id}/capabilities",
+            get(tasks::person_capabilities),
+        )
+        .route(
+            "/api/people/{id}/capabilities/{cap}",
+            post(tasks::set_person_capability),
+        )
         .route("/api/people/{id}/tasks/{tid}", get(tasks::detail))
         .route("/api/people/{id}/tasks/{tid}/pause", post(tasks::pause))
         .route("/api/people/{id}/tasks/{tid}/cancel", post(tasks::cancel))

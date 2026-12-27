@@ -12,14 +12,15 @@ type Role = keyof typeof labels
 const role = ref<Role>('voice'), url = ref(''), productions = ref<Record<string,string>[]>([]), tasks = ref<Record<string,unknown>[]>([])
 const provider = ref(''), model = ref(''), voice = ref(''), prompt = ref(''), file = ref<File>(), pick = ref<HTMLInputElement>()
 const note = ref(''), importRole = ref<Role>('voice'), openTask = ref('')
-const ops = ref<Operation[]>([]), articleTitle = ref(''), articleFiles = ref<FileList>(), articlePick = ref<HTMLInputElement>()
+const personCaps = ref<Record<string, boolean>>({}), ops = ref<Operation[]>([]), articleTitle = ref(''), articleFiles = ref<FileList>(), articlePick = ref<HTMLInputElement>()
 const articleOp = computed(() => ops.value.find(o => o.capability === 'aid' && o.operation === 'article.adapt'))
+const personLoaded = (id: string) => personCaps.value[id] === true
 const caps = ref<Capability[]>([]), prodTitle = ref(''), prodFile = ref<File>(), prodPick = ref<HTMLInputElement>()
 const aiv = computed(() => caps.value.find(c => c.id === 'aiv'))
 // 与 CLI `aip production create` 的前提一致：aiv 已安装、启用、清单无问题并授予全部声明权限
 const aivReady = computed(() => {
   const v = aiv.value
-  return !!v && v.enabled && !v.issues.length && v.operations.includes('script.propose') && v.permissions.every(p => v.granted.includes(p))
+  return !!v && v.enabled && !v.issues.length && v.operations.includes('script.propose') && v.permissions.every(p => v.granted.includes(p)) && personLoaded('aiv')
 })
 const labels = { voice: '声音', portrait: '形象', brand: '品牌名', logo: '标识', intro: '片头', outro: '片尾' }
 const channel: Record<string,string> = { brand: 'chat', voice: 'tts', portrait: 'image', logo: 'image', intro: 'video', outro: 'video' }
@@ -45,6 +46,7 @@ async function reloadLists() { await loadTasks(); await loadProductions() }
 async function load() {
   data.value = await (await request(`${path}/studio`)).json()
   ops.value = await (await request('operations')).json()
+  personCaps.value = Object.fromEntries(((await (await request(`${path}/capabilities`)).json()) as { id: string; loaded: boolean }[]).map(c => [c.id, c.loaded]))
   caps.value = await (await request('capabilities')).json()
   await loadProductions()
   tasks.value = await (await request(`${path}/tasks`)).json()
@@ -201,14 +203,15 @@ function stage(s: unknown) { return stages[s as string] || s }
         <p v-if="!productions.length">暂无制作记录。{{ aivReady ? '在上方新建制作。' : '安装并启用 aiv 后可在此新建，或在 CLI 中用 aip production create 开始。' }}</p></div>
       <h3>任务</h3>
       <form v-if="articleOp" class="row wrap article" @submit.prevent="createArticle">
-        <template v-if="articleOp.ready">
+        <template v-if="articleOp.ready && personLoaded('aid')">
           <input aria-label="图文标题" v-model="articleTitle" maxlength="200" placeholder="标题，留空用文档一级标题">
           <input hidden ref="articlePick" type="file" multiple accept=".md,.txt,.png,.jpg,.jpeg,.gif,.webp" @change="onArticlePick">
           <button type="button" @click="articlePick?.click()"><Upload/> {{ articleFiles?.length ? `已选 ${articleFiles.length} 个文件` : '选文档和图片' }}</button>
           <button class="primary" :disabled="busy || !articleFiles?.length">新建图文任务</button>
           <small>一篇 .md 或 .txt，可带最多 20 张图。生成的图文包和预览会作为产物出现，等待审核。</small>
         </template>
-        <small v-else>图文任务需要先安装并启用 aid 能力：aip capability install &lt;aid 目录&gt;。{{ articleOp.installed ? '已安装但未启用或有问题，见「能力管理」。' : '' }}</small>
+        <small v-else-if="articleOp.ready && !personLoaded('aid')">aid 还没有加载给这位数字人，到「能力」页打开。</small>
+        <small v-else>图文任务需要先在工作区「能力管理」安装并启用 aid。</small>
       </form>
       <div class="list"><button v-for="t in tasks" :key="t.task_id as string" class="row task-row" :aria-current="openTask===t.task_id" @click="openTask = openTask===t.task_id ? '' : (t.task_id as string)"><small>{{ t.title }}</small>{{ state(t.state) }}{{ t.stop_reason ? ' · ' + t.stop_reason : '' }}<span class="spacer"></span><small>{{ (t.task_id as string).slice(-8) }}</small></button>
         <p v-if="!tasks.length">暂无任务。在 CLI 中用 aip task create 开始。</p></div>
