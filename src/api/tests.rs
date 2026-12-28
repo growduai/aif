@@ -303,6 +303,15 @@ async fn capability_management_reports_issues_and_toggles() {
     let ext = root.path().join("extensions");
     std::fs::create_dir_all(ext.join("lesson/bin")).unwrap();
     std::fs::write(ext.join("lesson/bin/fixture"), "echo").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            ext.join("lesson/bin/fixture"),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+    }
     std::fs::write(
         ext.join("lesson/capability.toml"),
         "id=\"lesson\"\nversion=\"0.1.0\"\nprotocol=1\nentry=\"bin/fixture\"\noperations=[\"document.propose\"]\npermissions=[\"input.read\",\"output.write\"]\n",
@@ -424,7 +433,7 @@ async fn task_review_flow_without_script() {
     let d = json_call(&app, &format!("{base}/tasks/{tid}"), Value::Null).await;
     assert_eq!(d["task"]["state"], "ReviewRequired");
     assert!(d["review"].is_null());
-    assert_eq!(d["actions"], json!(["accept", "cancel"]));
+    assert_eq!(d["actions"], json!(["accept", "resolve", "cancel"]));
     // 带口播稿摘要会被拒绝
     call(
         &app,
@@ -779,4 +788,181 @@ async fn person_capabilities_bind_builtin_and_external() {
         StatusCode::NOT_FOUND,
     )
     .await;
+}
+
+#[tokio::test]
+async fn wechat_registration_never_overwrites_or_returns_secret() {
+    let (root, app) = setup().await;
+    let payload = |secret: &str| {
+        json!({"id":"main","appid":"wx1234567890abcdef","secret":secret})
+            .to_string()
+            .into_bytes()
+    };
+    let url = "/api/accounts";
+    let data = call(&app, url, Some(payload("test-only")), StatusCode::OK).await;
+    assert!(!String::from_utf8_lossy(&data).contains("test-only"));
+    call(&app, url, Some(payload("other")), StatusCode::CONFLICT).await;
+    assert_eq!(data, call(&app, url, None, StatusCode::OK).await);
+    assert_eq!(
+        app::accounts::credentials(root.path(), "wechat", "main")
+            .unwrap()
+            .secret,
+        "test-only"
+    );
+}
+
+#[tokio::test]
+async fn growth_is_scoped_to_person_id() {
+    let (_root, app) = setup().await;
+    let a = person(&app).await;
+    let b = person(&app).await;
+    assert_ne!(a, b);
+    json_call(
+        &app,
+        &format!("{a}/documents"),
+        json!({"name":"笔记.md","content":"核心知识点数据库恢复"}),
+    )
+    .await;
+    for (who, expected) in [(&a, 1), (&b, 0)] {
+        let hits = json_call(
+            &app,
+            &format!("{who}/documents/search"),
+            json!({"query":"数据库"}),
+        )
+        .await;
+        assert_eq!(hits.as_array().unwrap().len(), expected);
+        let history = json_call(&app, &format!("{who}/growth"), Value::Null).await;
+        assert!(history["skills"].is_array());
+    }
+    let ma = format!("{a}/memories");
+    let mb = format!("{b}/memories");
+    json_call(
+        &app,
+        &ma,
+        json!({"action":"propose","content":"讲解时举例","category":"preference"}),
+    )
+    .await;
+    let pending = json_call(&app, &ma, Value::Null).await;
+    let action = json!({"action":"accept","candidate":pending["pending"][0]["candidate_id"]});
+    call(
+        &app,
+        &mb,
+        Some(action.to_string().into_bytes()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    json_call(&app, &ma, action).await;
+    let active = json_call(&app, &ma, Value::Null).await;
+    assert_eq!(active["active"][0]["content"], "讲解时举例");
+    assert_eq!(json_call(&app, &mb, Value::Null).await["active"], json!([]));
+    json_call(
+        &app,
+        &ma,
+        json!({"action":"expire","memory":active["active"][0]["memory_id"]}),
+    )
+    .await;
+    assert_eq!(json_call(&app, &ma, Value::Null).await["active"], json!([]));
+}
+
+#[tokio::test]
+async fn skill_requires_latest_pass_and_owner_confirmation() {
+    let (_root, app) = setup().await;
+    let who = person(&app).await;
+    let url = format!("{who}/growth");
+    let other = format!("{}/growth", person(&app).await);
+    let skill = json_call(
+        &app,
+        &url,
+        json!({"action":"start","name":"总结","goal":"包含结论"}),
+    )
+    .await["skill"]
+        .clone();
+    json_call(&app, &url, json!({"action":"practice","skill":skill})).await;
+    let mut pass = json!(null);
+    for content in ["结论", "缺失", "结论"] {
+        let doc = json_call(
+            &app,
+            &format!("{who}/documents"),
+            json!({"name":"报告.md","content":content}),
+        )
+        .await;
+        let report=json_call(&app,&url,json!({"action":"evaluate","skill":skill,"required":"结论","document":doc["document_id"]})).await;
+        if content == "结论" {
+            assert_eq!(report["verdict"], "pass");
+            pass =
+                json!({"action":"master","skill":skill,"run":report["eval_run_id"],"confirm":true});
+        } else {
+            assert_ne!(report["verdict"], "pass");
+            call(
+                &app,
+                &url,
+                Some(pass.to_string().into_bytes()),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        }
+    }
+    call(
+        &app,
+        &other,
+        Some(pass.to_string().into_bytes()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    json_call(&app, &url, pass).await;
+    assert_eq!(
+        json_call(&app, &url, Value::Null).await["skills"][0][1],
+        "mastered"
+    );
+}
+
+#[tokio::test]
+async fn versions_preserve_history_and_isolate_people() {
+    let (_root, app) = setup().await;
+    let a = person(&app).await;
+    let b = person(&app).await;
+    let url = format!("{a}/versions");
+    let save = format!("{a}/commits");
+    let old = json_call(&app, &save, json!({"message":"原始"})).await["commit"].clone();
+    let create = json!({"action":"create","name":"trial","from":old});
+    call(
+        &app,
+        &format!("{b}/versions"),
+        Some(create.to_string().into_bytes()),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    json_call(&app, &url, create).await;
+    json_call(&app, &url, json!({"action":"checkout","name":"trial"})).await;
+    json_call(
+        &app,
+        &format!("{a}/documents"),
+        json!({"name":"试验.md","content":"试验资料"}),
+    )
+    .await;
+    let restore =
+        json!({"action":"restore","branch":"trial","head":old,"target":old,"confirm":true});
+    call(
+        &app,
+        &url,
+        Some(restore.to_string().into_bytes()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let head = json_call(&app, &save, json!({"message":"加入资料"})).await["commit"].clone();
+    let diff = json_call(&app, &url, json!({"action":"diff","from":old,"to":head})).await;
+    assert!(!diff.as_array().unwrap().is_empty());
+    let restored = json_call(
+        &app,
+        &url,
+        json!({"action":"restore","branch":"trial","head":head,"target":old,"confirm":true}),
+    )
+    .await;
+    assert_ne!(restored["commit"], head);
+    let detail = json_call(&app, &a, Value::Null).await;
+    assert_eq!(detail["commits"][1]["commit_id"], head);
+    assert_eq!(
+        json_call(&app, &format!("{a}/documents"), Value::Null).await,
+        json!([])
+    );
 }

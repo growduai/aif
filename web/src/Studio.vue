@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { ArrowUp, BookUser, Box, Clapperboard, Download, GitBranch, History, Images, MessageCircle, Plus, Upload, Blocks, Layers } from 'lucide-vue-next'
+import { ArrowUp, Sprout, BookUser, Box, Clapperboard, Download, GitBranch, History, Images, MessageCircle, Plus, Upload, Blocks, Layers } from 'lucide-vue-next'
 import { api, date, explain, portrait, request, stream, type Detail, type Home, type Message, type Person } from './api'
+import Versions from './Versions.vue'
+import Growth from './Growth.vue'
 import Workshop from './Workshop.vue'
 import PersonCapabilities from './PersonCapabilities.vue'
 import Overview from './Overview.vue'
@@ -10,7 +12,7 @@ import { render } from './render'
 const props = defineProps<{ home: Home; person: Person; reload: () => Promise<void> }>()
 const emit = defineEmits<{ busy: [value: boolean]; models: [] }>()
 const id = props.person.person_id, path = `people/${id}`
-const tabs = [['构成', Layers], ['对话', MessageCircle], ['人格', BookUser], ['素材', Images], ['制作', Clapperboard], ['能力', Blocks], ['版本', GitBranch]] as const
+const tabs = [['构成', Layers], ['对话', MessageCircle], ['人格', BookUser], ['成长', Sprout], ['素材', Images], ['制作', Clapperboard], ['能力', Blocks], ['版本', GitBranch]] as const
 const tab = ref('构成'), detail = ref<Detail>(), busy = ref(false), error = ref(''), notice = ref('')
 const sessions = computed(() => props.home.sessions.filter(s => s.person_id === id))
 const cid = ref(''), model = ref('mock'), draft = ref(''), persona = ref(''), note = ref('')
@@ -172,6 +174,7 @@ function download() {
         <button :disabled="busy" @click="upload?.click()"><Upload/> 添加素材</button>
         <div class="list"><div v-for="a in detail.assets" :key="a.id" class="row"><small>{{ kinds[a.kind] || a.kind }}</small>{{ a.name || a.id }}<span class="spacer"></span><small>{{ date(a.date) }}</small></div></div>
       </div>
+      <Growth v-if="tab==='成长'" :key="id" :person="id" @busy="busy=$event" />
       <Workshop v-if="tab==='制作'" :person="person" :detail="detail" :reload="reload" @busy="busy = $event" />
       <Overview v-if="tab==='构成'" :person="person" :detail="detail" :reload="reload" @go="tab=$event" @busy="busy=$event" />
       <PersonCapabilities v-if="tab==='能力'" :person="id" :reload="reload" @busy="busy=$event" />
@@ -180,6 +183,7 @@ function download() {
         <p>保存当前工作区内的人物快照。导出只包含最新已保存版本，不包含对话记录、未发布的页面编辑和独立登记的素材。</p>
         <form class="row" @submit.prevent="commit"><input aria-label="版本说明" v-model="note" required maxlength="160" placeholder="记录这次改变…"><button class="primary" :disabled="busy || !note.trim()">保存版本</button></form>
         <div class="list"><div v-for="c in detail.commits" :key="c.commit_id" class="row"><small>{{ c.commit_id.slice(7,15) }}</small>{{ c.message }}<span class="spacer"></span><small>{{ date(c.committed_at) }}</small></div></div>
+        <Versions :detail="detail" :dirty="persona!==(detail.persona ?? '')" @busy="busy=$event" @changed="refresh().then(props.reload).catch(e=>error=explain(e))" />
         <button :disabled="busy || !detail.commits.length" @click="download"><Download/> 导出最新 .aip</button>
       </div>
     </template>

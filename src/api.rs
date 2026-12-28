@@ -21,12 +21,15 @@ use sqlx::SqlitePool;
 mod capabilities;
 mod chat;
 mod files;
+mod growth;
 mod market;
+mod narration;
 mod production;
 mod studio;
 mod tasks;
 #[cfg(test)]
 mod tests;
+mod versions;
 
 static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
 
@@ -107,15 +110,43 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
     }
     let root = root.canonicalize()?;
     let pool = {
-        let _guard = workspace::acquire_writer_lock(&root)?;
+        // Allow a finishing turn to release the lock during a quick restart.
+        let mut retries = 5;
+        let _guard = loop {
+            match workspace::acquire_writer_lock(&root) {
+                Err(AipError::Busy(_)) if retries > 0 => {
+                    retries -= 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                }
+                result => break result?,
+            }
+        };
         app::open_workspace(&root).await?
     };
     let upload_limit = DefaultBodyLimit::max(32 * 1024 * 1024);
     let install_limit = DefaultBodyLimit::max(64 * 1024 * 1024);
     Ok(Router::new()
         .route("/api/home", get(home))
+        .route(
+            "/api/people/{id}/documents",
+            get(growth::documents)
+                .post(growth::upload)
+                .layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
+        .route("/api/people/{id}/documents/search", post(growth::search))
+        .route(
+            "/api/people/{id}/memories",
+            get(growth::memories).post(growth::decide),
+        )
+        .route(
+            "/api/people/{id}/growth",
+            get(growth::history).post(growth::learn),
+        )
         .route("/api/operations", get(tasks::operations))
-        .route("/api/accounts", get(tasks::accounts))
+        .route(
+            "/api/accounts",
+            get(tasks::accounts).post(tasks::add_wechat),
+        )
         .route("/api/capabilities", get(capabilities::get))
         .route(
             "/api/capabilities/builtins",
@@ -149,6 +180,10 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         .route("/api/import", post(files::import).layer(upload_limit))
         .route("/api/people/{id}", get(detail))
         .route("/api/people/{id}/persona", post(publish))
+        .route(
+            "/api/people/{id}/versions",
+            get(versions::branches).post(versions::change),
+        )
         .route("/api/people/{id}/commits", post(commit))
         .route("/api/people/{id}/export", post(files::export))
         .route(
@@ -163,11 +198,20 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             post(studio::import).layer(upload_limit),
         )
         .route("/api/people/{id}/studio/select", post(studio::select))
+        .route("/api/people/{id}/studio/generate", post(studio::generate))
         .route("/api/people/{id}/studio/confirm", post(studio::confirm))
         .route("/api/people/{id}/studio/save", post(studio::save))
         .route(
             "/api/people/{id}/studio/{role}/preview",
             get(studio::preview),
+        )
+        .route(
+            "/api/people/{id}/tasks/{tid}/narration",
+            get(narration::list).post(narration::update),
+        )
+        .route(
+            "/api/people/{id}/tasks/{tid}/narration/{candidate}",
+            get(narration::preview),
         )
         .route("/api/people/{id}/productions", get(studio::productions))
         .route("/api/people/{id}/tasks", get(studio::tasks))

@@ -75,6 +75,32 @@ async function apply(url: string, body: object) {
   data.value = await res.json()
   await preview(); await props.reload()
 }
+const references = ref<Role[]>([])
+const referenceChoices = computed(() => {
+  const supported = options.value.find(p => p.id === provider.value)?.references?.[model.value]
+  const allowed:Role[] = importRole.value === 'logo' ? ['portrait','brand']
+    : ['intro','outro'].includes(importRole.value) ? ['portrait','brand','logo'] : []
+  return allowed.filter(k => Array.isArray(supported) && supported.includes(k) && data.value?.steps[k].valid)
+})
+watch(importRole, () => {
+  provider.value = model.value = prompt.value = ''
+  file.value = undefined
+  if (pick.value) pick.value.value = ''
+})
+watch(provider, () => { model.value = '' })
+watch([provider, model, importRole], () => { references.value = [] })
+function generateCandidate() {
+  const selected = importRole.value
+  const refs = referenceChoices.value.filter(k => references.value.includes(k))
+  if (!window.confirm(`向 ${provider.value} / ${model.value} 发送${labels[selected]}提示词${selected==='voice'?'和音色 ID':''}${refs.length ? '，附带已确认的'+refs.map(k=>labels[k]).join('、'):''}？本次调用可能产生费用。`)) return
+  const recipe = { provider: provider.value, model: model.value, prompt: prompt.value,
+    voice_id: selected === 'voice' ? voice.value : undefined, references: refs }
+  run(async () => {
+    role.value = selected
+    await apply(path + '/studio/generate', {role:selected, recipe, allow_remote:true})
+    notice.value = '已生成' + labels[selected] + '候选，请预览后确认。'
+  })
+}
 function importCandidate() {
   const f = file.value
   if (!f || !provider.value || !model.value || !prompt.value.trim() || (importRole.value === 'voice' && !voice.value.trim())) return
@@ -121,12 +147,42 @@ function createProduction() {
 }
 function onProductionPick(e: Event) { prodFile.value = (e.target as HTMLInputElement).files?.[0] }
 // 继续：推进到下一个人工门，由服务端决定打开哪个任务
+type Take = { candidate_id:string; provider_id:string; status:string; created_at:string; note?:string }
+const narrationTask = ref(''), takes = ref<Take[]>([]), playing = ref(''), sound = ref('')
+function stopPreview() {
+  if (sound.value) URL.revokeObjectURL(sound.value)
+  sound.value = playing.value = ''
+}
+onBeforeUnmount(stopPreview)
+function narration(task:string, action = '', candidate = '') {
+  const base = path + '/tasks/' + task + '/narration'
+  const note = action === 'reject' ? promptReason() : ''
+  if (action === 'reject' && !note) return
+  if (action === 'accept' && !window.confirm('将此配音用于本次制作？')) return
+  const allow_remote = action === 'remote'
+  if (allow_remote && !window.confirm('允许本次将已审核口播稿发送给配置的语音服务吗？可能产生费用。')) return
+  if (allow_remote) action = 'generate'
+  run(async () => {
+    stopPreview()
+    if (action === 'preview') {
+      sound.value = URL.createObjectURL(await (await request(base + '/' + candidate)).blob())
+      playing.value = candidate
+      return
+    }
+    const response = await request(base, action ? {action, candidate, note, allow_remote} : undefined)
+    takes.value = (await response.json()).candidates
+    narrationTask.value = task
+    if (action === 'accept') notice.value = '已采用配音，点「继续」进入分镜。'
+  })
+}
+function promptReason() { return window.prompt('请填写退回配音的原因')?.trim() }
 function resumeProduction(pid: string) {
   run(async () => {
     const r = await (await request(`${path}/productions/${pid}/resume`, {})).json()
     await reloadLists()
+    stopPreview(); narrationTask.value = ""
     if (r.open_task) openTask.value = r.open_task
-    notice.value = `制作已推进到「${stage(r.production.stage)}」。` + (!r.open_task && r.resume.next_action ? ` 下一步：${r.resume.next_action}` : '')
+    notice.value = `制作已推进到「${stage(r.production.stage)}」。` + (!r.open_task && r.production.stage==='narration' ? ' 请打开配音审核。' : '')
   })
 }
 function save() {
@@ -158,7 +214,7 @@ function stage(s: unknown) { return stages[s as string] || s }
           <img v-if="url && role!=='voice' && role!=='intro' && role!=='outro'" :src="url" alt="候选预览">
           <video v-else-if="url && role!=='voice'" :src="url" controls muted></video>
           <audio v-else-if="url" :src="url" controls></audio>
-          <p v-else>还没有候选，先在下方导入文件。</p>
+          <p v-else>还没有候选，可在下方导入文件或生成。</p>
         </div>
         <div>
           <h3>{{ labels[role] }} · {{ step.candidate ? step.valid ? '已确认' : step.confirmed ? '需要重新确认' : '待确认' : '待添加' }}</h3>
@@ -175,16 +231,23 @@ function stage(s: unknown) { return stages[s as string] || s }
           </div>
         </div>
       </div>
-      <h3>导入本地文件</h3><p>不调用供应商。配方记录来源说明；片头、片尾和标识请在 CLI 中生成。</p>
-      <input hidden ref="pick" type="file" :accept="accept[role]" @change="onPick">
-      <form class="row wrap" @submit.prevent="importCandidate">
+      <h3>添加素材候选</h3><p>导入文件不会调用供应商。生成前请核对模型和参考素材，品牌名请导入文本文件。</p>
+      <input hidden ref="pick" type="file" :accept="accept[importRole]" @change="onPick">
+      <form @submit.prevent="importCandidate"><fieldset class="row wrap" :disabled="busy">
         <select aria-label="环节" v-model="importRole"><option v-for="(label, key) in labels" :key="key" :value="key">{{ label }}</option></select>
         <select aria-label="供应商" v-model="provider" required><option value="" disabled>供应商</option><option v-for="p in options" :key="p.id" :value="p.id">{{ p.id }}</option></select>
         <select aria-label="模型" v-model="model" required><option value="" disabled>模型</option><option v-for="m in models" :key="m" :value="m">{{ m }}</option></select>
         <input v-if="importRole==='voice'" aria-label="音色 ID" v-model="voice" required maxlength="120" placeholder="音色 ID">
-        <input aria-label="配方说明" v-model="prompt" required maxlength="2000" placeholder="配方说明，例如：正式课用声线，语速 1.0">
+        <input aria-label="配方说明" v-model="prompt" required maxlength="2000" placeholder="生成提示词或导入来源说明">
         <button type="button" :disabled="busy" @click="pick?.click()"><Upload/> {{ file ? file.name : '选择文件' }}</button>
-        <button class="primary" :disabled="busy">导入候选</button>
+        <button :disabled="!file">导入候选</button>
+        <template v-if="importRole!=='brand'">
+          <label v-for="k in referenceChoices" :key="k"><input type="checkbox" v-model="references" :value="k">参考{{ labels[k] }}</label>
+          <button type="button" class="primary" @click="generateCandidate"
+            :disabled="!models.includes(model) || model==='import' || !prompt.trim() || (importRole==='voice' && !voice.trim())">生成候选</button>
+          <small v-if="!options.some(p => p.models[channel[importRole]] !== 'import')">请先配置支持此环节的媒体服务。</small>
+        </template>
+        </fieldset>
       </form>
     </section>
     <section class="panel">
@@ -199,7 +262,29 @@ function stage(s: unknown) { return stages[s as string] || s }
         </template>
         <small v-else>制作任务需要 aiv 能力已启用并授予全部权限。{{ aiv.issues.length ? '当前能力有缺失项，见「能力管理」。' : '请在「能力管理」中启用并授权。' }}</small>
       </form>
-      <div class="list"><div v-for="p in productions" :key="p.production_id" class="row"><small>{{ p.title }}</small>{{ stage(p.stage) }} · {{ pstatus[p.status] || p.status }}<span class="spacer"></span><small>{{ date(p.updated_at) }}</small><button v-if="p.status !== 'completed'" class="plain" :disabled="busy" @click="resumeProduction(p.production_id)">继续</button></div>
+      <div class="list"><div v-for="p in productions" :key="p.production_id">
+        <div class="row wrap"><strong>{{ p.title }}</strong>{{ stage(p.stage) }} · {{ pstatus[p.status] || p.status }}
+          <span class="spacer"></span><small>{{ date(p.updated_at) }}</small>
+          <button v-if="p.stage==='narration' && personLoaded('aip.narration')" :disabled="busy" @click="narration(p.script_task_id)">配音审核</button>
+          <button v-if="p.status !== 'completed'" class="plain" :disabled="busy" @click="resumeProduction(p.production_id)">继续</button>
+        </div>
+        <small v-if="p.stage==='narration' && !personLoaded('aip.narration')">请在人物能力页加载口播能力。</small>
+        <section v-else-if="p.stage==='narration' && narrationTask===p.script_task_id">
+          <div class="row wrap"><button class="primary" :disabled="busy" @click="narration(p.script_task_id,'generate')">仅本地生成</button>
+            <button :disabled="busy" @click="narration(p.script_task_id,'remote')">允许远程生成</button>
+            <small>使用人物当前音色。相同请求会复用待审核候选。</small></div>
+          <p v-if="!takes.length">尚无配音，请先配置人物声音和语音服务。</p>
+          <div v-for="t in takes" :key="t.candidate_id" class="row wrap">
+            <small>{{ date(t.created_at) }} · {{ t.provider_id }} · {{ t.status==='pending'?'待审核':t.status==='accepted'?'已采用':'已退回' }} {{ t.note }}</small>
+            <button :disabled="busy" @click="narration(p.script_task_id,'preview',t.candidate_id)">试听</button>
+            <audio v-if="playing===t.candidate_id" :src="sound" controls autoplay></audio>
+            <template v-if="t.status==='pending'">
+              <button :disabled="busy" @click="narration(p.script_task_id,'accept',t.candidate_id)">采用</button>
+              <button :disabled="busy" @click="narration(p.script_task_id,'reject',t.candidate_id)">退回</button>
+            </template>
+          </div>
+        </section>
+      </div>
         <p v-if="!productions.length">暂无制作记录。{{ aivReady ? '在上方新建制作。' : '安装并启用 aiv 后可在此新建，或在 CLI 中用 aip production create 开始。' }}</p></div>
       <h3>任务</h3>
       <form v-if="articleOp" class="row wrap article" @submit.prevent="createArticle">

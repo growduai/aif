@@ -110,7 +110,7 @@ async fn overview_inner(ws: &Workspace, id: &str) -> Result<Value> {
         .map(|c| {
             json!({
                 "id": c["id"], "provider": c["provider"], "models": c["models"],
-                "external": c["external"], "issues": c["issues"],
+                "external": c["external"], "references": c["references"], "issues": c["issues"],
             })
         })
         .collect();
@@ -339,4 +339,49 @@ pub(super) async fn productions(State(ws): State<Shared>, Path(id): Path<String>
 pub(super) async fn tasks(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
     ws.person(&id).await?;
     Ok(Json(json!(task::list(&ws.pool, Some(&id)).await?)))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct Generation {
+    role: String,
+    recipe: Value,
+    allow_remote: bool,
+}
+
+pub(super) async fn generate(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<Generation>,
+) -> Data {
+    if !input.allow_remote {
+        return Err(invalid("请先确认本次生成和素材发送范围。"));
+    }
+    let r = role(&input.role)?;
+    if r == "brand" || input.recipe["model"] == "import" {
+        return Err(invalid("请使用本地导入或选择可生成素材的模型。"));
+    }
+    let _guard = ws.lock()?;
+    let p = ws.person(&id).await?;
+    app::capability::ensure_person_feature(&ws.pool, &id, "aip.studio").await?;
+    let dir = tempfile::tempdir().map_err(io_error)?;
+    let recipe = dir.path().join("recipe.json");
+    tokio::fs::write(
+        &recipe,
+        serde_json::to_vec(&input.recipe).map_err(AipError::Json)?,
+    )
+    .await
+    .map_err(io_error)?;
+    studio::run(
+        &ws.pool,
+        &ws.root,
+        &id,
+        &p.current_branch,
+        studio::Action::Generate {
+            role: r.into(),
+            recipe,
+            allow_remote: input.allow_remote,
+        },
+    )
+    .await?;
+    Ok(Json(overview_inner(&ws, &id).await?))
 }

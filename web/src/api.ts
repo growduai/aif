@@ -53,7 +53,7 @@ export interface Studio {
   steps: Record<string, Candidate>
   history: Record<string, { candidate: string; recipe?: { provider: string; model: string; prompt: string } }[]>
   confirmed: number; total: number; saved: unknown
-  providers: { id: string; provider: string; models: Record<string, string>; external?: boolean; issues?: string[] }[]
+  providers: { id: string; provider: string; models: Record<string, string>; references?: Record<string, string[]>; external?: boolean; issues?: string[] }[]
 }
 export interface Message { role: 'user' | 'assistant'; content: string }
 

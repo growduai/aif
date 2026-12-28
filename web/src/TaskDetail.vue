@@ -75,7 +75,23 @@ async function queryPublishStatus(a: Artifact) {
   }, '已查询公众号草稿状态。')
 }
 const wechatAccounts = computed(() => accounts.value.filter(a => a.platform === 'wechat'))
+const adding = ref(false), alias = ref(''), appid = ref(''), secret = ref('')
+function resetAccount() {
+  adding.value = false
+  alias.value = appid.value = secret.value = ''
+}
+async function addAccount() {
+  await run(async () => {
+    try {
+      accounts.value = await api<Account[]>('accounts', { id: alias.value, appid: appid.value, secret: secret.value })
+      submitAccount.value = alias.value
+      resetAccount()
+    } finally { secret.value = '' }
+  }, '账号已保存到本机。尚未连接微信验证。')
+}
 function startSubmit(a: Artifact) {
+  resetAccount()
+  cover.value = undefined
   submitFor.value = a
   submitAccount.value = wechatAccounts.value[0]?.id || ''
   submitTitle.value = (data.value?.task.title || '').replace(/^(图文适配|公众号草稿) · /, '')
@@ -159,16 +175,26 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
         </form>
         <p v-if="report" class="stop">{{ reportSummary }}</p>
         <pre v-if="report" class="report">{{ report }}</pre>
-        <form v-if="submitFor" class="row wrap check" @submit.prevent="runSubmit">
+        <form v-if="submitFor && adding" class="check" @submit.prevent="addAccount">
+          <h4>添加公众号账号</h4>
+          <small>本工作区的数字人共用账号。密钥明文保存在本机 config/accounts.json，请妥善保管工作区和备份。</small>
+          <label>账号引用<input v-model.trim="alias" required maxlength="64" pattern="[a-z0-9_\-]+" placeholder="小写字母、数字、短横线或下划线"></label>
+          <label>AppID<input v-model.trim="appid" required pattern="wx[a-fA-F0-9]{16}" placeholder="wx 开头，共 18 位"></label>
+          <label>AppSecret<input type="password" v-model.trim="secret" required maxlength="128" autocomplete="new-password"></label>
+          <button class="primary" :disabled="busy">保存并选用</button>
+          <button type="button" :disabled="busy" @click="resetAccount">返回</button>
+        </form>
+        <form v-else-if="submitFor" class="row wrap check" @submit.prevent="runSubmit">
           <template v-if="wechatAccounts.length">
             <select aria-label="公众号账号" v-model="submitAccount"><option v-for="a in wechatAccounts" :key="a.id" :value="a.id">{{ a.id }} · {{ a.appid }}</option></select>
             <input aria-label="草稿标题" v-model="submitTitle" required maxlength="64" placeholder="草稿标题">
             <input hidden ref="coverPick" type="file" accept=".png,.jpg,.jpeg" @change="onCover">
             <button type="button" @click="coverPick?.click()"><Upload/> {{ cover ? cover.name : '选择封面' }}</button>
             <button class="primary" :disabled="busy || !cover || !submitTitle.trim()">创建草稿</button>
-            <small>会在公众号后台新建一篇草稿并返回 media_id，不会群发。封面作为临时素材上传。</small>
+            <small>会在公众号后台新建一篇草稿并返回 media_id，不会群发。封面和正文配图会上传至微信。</small>
           </template>
-          <small v-else>还没有配置公众号账号。在终端运行 <code>aip capability account set wechat main --appid &lt;appid&gt;</code>，按提示粘贴 secret，然后刷新。</small>
+          <small v-else>先添加公众号账号，再选择封面和标题。</small>
+          <button type="button" :disabled="busy" @click="adding = true">添加公众号账号</button>
           <button type="button" @click="submitFor = undefined">取消</button>
         </form>
       </template>

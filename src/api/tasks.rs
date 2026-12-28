@@ -608,3 +608,33 @@ pub(super) async fn resume(
         .map_err(usage_error)?;
     Ok(Json(detail_inner(&ws, &id, tid).await?))
 }
+
+#[derive(Deserialize)]
+pub(super) struct NewWechat {
+    id: String,
+    appid: String,
+    secret: String,
+}
+
+pub(super) async fn add_wechat(State(ws): State<Shared>, Json(input): Json<NewWechat>) -> Data {
+    let _guard = ws.lock()?;
+    let accounts = app::accounts::list(&ws.root)?;
+    if accounts
+        .iter()
+        .any(|a| a["platform"] == "wechat" && a["id"] == input.id.as_str())
+    {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "账号引用已存在，请使用其他名称。".into(),
+        ));
+    }
+    app::accounts::set(
+        &ws.root,
+        "wechat",
+        &input.id,
+        &input.appid,
+        &input.secret,
+        "",
+    )?;
+    Ok(Json(json!(app::accounts::list(&ws.root)?)))
+}

@@ -168,3 +168,4 @@ dialog .list { margin: 0 }
   .pane, dialog { padding: 18px }
   .hint { font-size: 11px }
 }
+nav { flex-wrap: wrap }
