@@ -32,6 +32,9 @@ async function run(fn: () => Promise<void>, done?: string) {
   error.value = ''; busy.value = true; emit('busy', true)
   try { await fn(); if (done) notice.value = done; emit('changed') } catch(e) { error.value = explain(e) } finally { busy.value = false; emit('busy', false) }
 }
+function startTask(){
+  if (confirm('确认执行此任务？请先核对操作和输入。外部扩展将以本机用户权限运行，仅执行可信扩展。')) apply('resume',{},'已提交执行，请核对任务状态与产物。')
+}
 async function apply(path: string, payload: object, done: string) {
   await run(async () => { data.value = await (await request(`people/${props.person}/tasks/${props.task}/${path}`, payload)).json(); notice.value = done; mode.value = '' })
 }
@@ -214,6 +217,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
           <button v-if="can('return')" @click="mode='return'">退回修改</button>
           <button v-if="can('revise')" @click="mode='revise'">直接修订</button>
           <button v-if="can('pause')" @click="apply('pause', {}, '已暂停。')">暂停</button>
+          <button v-if="can('start')" class="primary" @click="startTask">确认并执行</button>
           <button v-if="can('resume')" class="primary" @click="apply('resume', {}, '已继续执行。')">继续执行</button>
           <button v-if="can('cancel')" class="plain" @click="cancel">取消任务</button>
         </template>

@@ -27,6 +27,16 @@ fn usage_error(e: AipError) -> Error {
         other => other.into(),
     }
 }
+async fn owned(ws: &Workspace, id: &str, tid: &str) -> Result<()> {
+    ws.person(id).await?;
+    let task = app::task::show(&ws.pool, target(tid)?)
+        .await
+        .map_err(usage_error)?;
+    if task.person_id != id {
+        return Err(missing());
+    }
+    Ok(())
+}
 async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
     let p = ws.person(id).await?;
     let info = app::task::show(&ws.pool, tid).await.map_err(usage_error)?;
@@ -44,6 +54,7 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
     let review_status = review.as_ref().and_then(|r| r["status"].as_str());
     let mut actions = vec![];
     match state {
+        "Planned" => actions.push("start"),
         "Running" => actions.push("pause"),
         "ReviewRequired" => match review_status {
             Some("pending") => actions.extend(["accept", "return"]),
@@ -221,9 +232,11 @@ pub(super) async fn article(
     if title.chars().count() > 200 {
         return Err(invalid("标题不超过 200 字。"));
     }
-    if !app::operations::find("aid", "article.adapt")
-        .is_some_and(|s| s.platforms.contains(&platform.as_str()))
-    {
+    // 支持的平台由能力清单声明，界面不内置平台名。
+    let platforms = app::operations::platforms(&ws.pool)
+        .await
+        .map_err(usage_error)?;
+    if !platforms.is_empty() && !platforms.iter().any(|p| p == &platform) {
         return Err(invalid("请选择支持的平台。"));
     }
     let _guard = ws.lock()?;
@@ -263,6 +276,7 @@ pub(super) async fn pause(
     Path((id, tid)): Path<(String, String)>,
 ) -> Data {
     let _guard = ws.lock()?;
+    owned(&ws, &id, &tid).await?;
     app::task::pause(&ws.pool, target(&tid)?)
         .await
         .map_err(usage_error)?;
@@ -273,7 +287,7 @@ pub(super) async fn cancel(
     Path((id, tid)): Path<(String, String)>,
 ) -> Data {
     let _guard = ws.lock()?;
-    ws.person(&id).await?;
+    owned(&ws, &id, &tid).await?;
     app::task::cancel(&ws.pool, target(&tid)?)
         .await
         .map_err(usage_error)?;
@@ -293,6 +307,10 @@ pub(super) async fn accept(
     let _guard = ws.lock()?;
     ws.person(&id).await?;
     let tid = target(&tid)?;
+    if input.sha256.as_ref().is_some_and(|s| s.len() != 64) {
+        return Err(invalid("审阅版本无效"));
+    }
+    owned(&ws, &id, tid).await?;
     let has_script = app::script_review::review(&ws.pool, &ws.root, tid, None, None)
         .await
         .is_ok();
@@ -319,7 +337,7 @@ pub(super) async fn return_note(
 ) -> Data {
     let note = text(&input.note, 2000)?;
     let _guard = ws.lock()?;
-    ws.person(&id).await?;
+    owned(&ws, &id, &tid).await?;
     app::script_review::review(&ws.pool, &ws.root, target(&tid)?, Some(note), None)
         .await
         .map_err(usage_error)?;
@@ -340,7 +358,7 @@ pub(super) async fn revise(
         return Err(invalid("口播稿内容无效。"));
     }
     let _guard = ws.lock()?;
-    ws.person(&id).await?;
+    owned(&ws, &id, &tid).await?;
     let dir = tempfile::tempdir().map_err(|_| {
         Error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -586,7 +604,7 @@ pub(super) async fn resolve(
         return Err(invalid("confirm 与 reset 必须且只能选一个。"));
     }
     let _guard = ws.lock()?;
-    ws.person(&id).await?;
+    owned(&ws, &id, &tid).await?;
     let tid = target(&tid)?;
     let step = target(&input.step)?;
     app::task::resolve_step(&ws.pool, tid, step, input.confirm, input.output_refs)
@@ -601,7 +619,7 @@ pub(super) async fn resume(
     Path((id, tid)): Path<(String, String)>,
 ) -> Data {
     let _guard = ws.lock()?;
-    ws.person(&id).await?;
+    owned(&ws, &id, &tid).await?;
     let tid = target(&tid)?;
     app::task::run(&ws.pool, &ws.root, tid)
         .await

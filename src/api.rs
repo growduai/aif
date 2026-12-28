@@ -179,6 +179,12 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         .route("/api/people", post(create))
         .route("/api/import", post(files::import).layer(upload_limit))
         .route("/api/people/{id}", get(detail))
+        .route("/api/people/{id}/profile", post(update_profile))
+        .route("/api/people/{id}/persona/{rid}/diff", get(persona_diff))
+        .route(
+            "/api/people/{id}/persona/{rid}/restore",
+            post(restore_persona),
+        )
         .route("/api/people/{id}/persona", post(publish))
         .route(
             "/api/people/{id}/versions",
@@ -311,7 +317,7 @@ async fn home(State(ws): State<Shared>) -> Data {
     let mut people = vec![];
     for p in app::person::list(&ws.pool).await? {
         let completion = completion(&ws, &p).await?;
-        people.push(json!({"person_id":p.person_id,"display_name":p.display_name,"bio":p.bio,"current_branch":p.current_branch,"completion":completion}));
+        people.push(json!({"person_id":p.person_id,"display_name":p.display_name,"bio":p.bio,"current_branch":p.current_branch,"lifecycle_state":p.lifecycle_state,"completion":completion}));
     }
     Ok(Json(
         json!({"workspace":ws.root.file_name().unwrap_or_default().to_string_lossy(), "people":people,
@@ -372,6 +378,70 @@ async fn create(State(ws): State<Shared>, Json(input): Json<NewPerson>) -> Data 
     Ok(Json(json!(p)))
 }
 
+#[derive(Deserialize)]
+struct Profile {
+    name: String,
+    bio: String,
+    state: String,
+    base: Person,
+}
+
+async fn update_profile(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<Profile>,
+) -> Data {
+    let _guard = ws.lock()?;
+    let p = ws.person(&id).await?;
+    if json!(p) != json!(input.base) {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "资料已变化，请刷新后重试".into(),
+        ));
+    }
+    if input.bio.chars().count() > 160 || input.bio.contains('\0') {
+        return Err(invalid("简介不超过 160 字。"));
+    }
+    let updated = app::person::update(
+        &ws.pool,
+        &ws.root.join("people"),
+        &id,
+        Some(text(&input.name, 40)?),
+        Some(&input.bio),
+        Some(&input.state),
+    )
+    .await?;
+    Ok(Json(json!(updated)))
+}
+
+async fn persona_diff(State(ws): State<Shared>, Path((id, rid)): Path<(String, String)>) -> Data {
+    ws.person(&id).await?;
+    Ok(Json(
+        json!({"diff":app::persona::compare(&ws.pool,&ws.root,&id,&rid).await?}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct RestorePersona {
+    base: Option<String>,
+}
+async fn restore_persona(
+    State(ws): State<Shared>,
+    Path((id, rid)): Path<(String, String)>,
+    Json(input): Json<RestorePersona>,
+) -> Data {
+    let _guard = ws.lock()?;
+    ws.person(&id).await?;
+    if revision(&ws, &id).await? != input.base {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "人格已更新，请刷新后重新比较".into(),
+        ));
+    }
+    let new = app::persona::restore(&ws.pool, &ws.root, &id, &rid).await?;
+    Ok(Json(json!({"revision":new})))
+}
+
 async fn revision(ws: &Workspace, id: &str) -> Result<Option<String>> {
     Ok(app::persona::list(&ws.pool, id)
         .await?
@@ -398,7 +468,7 @@ async fn detail(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
     let base = revision(&ws, &id).await?;
     let content = app::persona::published_content(&ws.pool, &ws.root, &id).await?;
     Ok(Json(
-        json!({"person":p,"base":base,"persona":content,"commits":commits,"assets":assets,
+        json!({"person":p,"history":app::persona::list(&ws.pool,&id).await?,"snapshot_matches":app::persona::snapshot_matches(&ws.pool,&ws.root,&id).await?,"base":base,"persona":content,"commits":commits,"assets":assets,
         "model":app::presentation::chat_profile(&ws.pool,&id).await?,
         "studio":{"confirmed":studio::confirmed(&ws,&id,&p).await?,"total":aip::app::studio::STEPS.len()}}),
     ))

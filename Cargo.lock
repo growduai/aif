@@ -42,6 +42,7 @@ dependencies = [
  "libc",
  "pulldown-cmark",
  "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

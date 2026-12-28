@@ -51,7 +51,7 @@ function toggle(c: PersonCapability) {
             <button class="link text" @click="open(c)"><strong>{{ c.title || c.id }} <code>{{ c.id }} · {{ c.version }}</code></strong><small>{{ c.description || c.operations.join(' · ') }}</small>
               <small v-if="c.issues.length" class="issue">{{ c.issues.join('；') }}</small>
               <small v-else-if="!c.enabled" class="issue">工作区未启用，先到「能力管理」启用</small></button><span class="spacer"></span>
-            <label class="switch"><input type="checkbox" :checked="c.loaded" :disabled="busy || !!c.issues.length || !c.enabled" @change="toggle(c)"> {{ c.loaded ? '已加载' : '未加载' }}</label>
+            <label class="switch"><input type="checkbox" :checked="c.loaded" :disabled="busy || (!c.loaded && (!!c.issues.length || !c.enabled))" @change="toggle(c)"> {{ c.loaded ? '已加载' : '未加载' }}</label>
           </div>
           <div v-if="openId === c.id" class="detail">
             <div v-if="c.details" class="markdown" v-html="render(c.details)"></div>

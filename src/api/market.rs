@@ -171,9 +171,13 @@ pub(super) async fn try_run(State(ws): State<Shared>, Json(input): Json<Try>) ->
         }
     }
     let mut account_env: Option<(String, String)> = None;
-    if let Some(spec) = app::operations::find(&cap_id, &operation) {
+    // 操作约束来自能力清单声明，界面不内置登记。
+    if let Some(spec) = app::operations::spec(&ws.pool, &cap_id, &operation)
+        .await
+        .map_err(cap_error)?
+    {
         let options = object.get("options").cloned().unwrap_or_default();
-        if let Some(message) = app::operations::confirmation_error(spec, &options) {
+        if let Some(message) = app::operations::confirmation_error(&spec, &options) {
             return Err(bad(message));
         }
         if spec.external == "publish" && !input.confirm {

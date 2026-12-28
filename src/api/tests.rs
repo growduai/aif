@@ -426,10 +426,19 @@ async fn task_review_flow_without_script() {
     let tid = aip::app::task::create(&pool, &pid, "纪要任务", "起草并交付", &steps)
         .await
         .unwrap();
-    assert_eq!(
-        aip::app::task::run(&pool, root.path(), &tid).await.unwrap(),
-        "ReviewRequired"
-    );
+    let other = person(&app).await;
+    for action in ["resume", "cancel"] {
+        call(
+            &app,
+            &format!("{other}/tasks/{tid}/{action}"),
+            Some(b"{}".to_vec()),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
+    let pending = json_call(&app, &format!("{base}/tasks/{tid}"), Value::Null).await;
+    assert_eq!(pending["actions"], json!(["start", "cancel"]));
+    json_call(&app, &format!("{base}/tasks/{tid}/resume"), json!({})).await;
     let d = json_call(&app, &format!("{base}/tasks/{tid}"), Value::Null).await;
     assert_eq!(d["task"]["state"], "ReviewRequired");
     assert!(d["review"].is_null());
@@ -562,7 +571,7 @@ printf '{"protocol":1,"request_id":"%s","ok":true,"artifacts":[{"kind":"script",
     };
     std::fs::write(
         cap.join("capability.toml"),
-        format!("id=\"aiv\"\nversion=\"0.0.0-test\"\nprotocol=1\nentry=\"{entry}\"\noperations=[\"script.propose\"]\npermissions=[\"input.read\",\"output.write\"]\n"),
+        format!("id=\"aiv\"\nversion=\"0.0.0-test\"\nprotocol=1\nentry=\"{entry}\"\noperations=[\"script.propose\"]\npermissions=[\"input.read\",\"output.write\"]\n\n[operation_specs.\"script.propose\"]\ntitle=\"口播候选\"\nreview=true\nreview_artifact=\"script\"\n"),
     )
     .unwrap();
     cap
@@ -615,10 +624,13 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     ] {
         assert_eq!(send(&app, &create, bad).await.0, StatusCode::BAD_REQUEST);
     }
-    // 未安装 aiv：404 并说明原因
+    // 未安装提供该操作的能力：404 并说明原因（宿主不按能力 ID 判定）
     let (code, body) = send(&app, &create, form(&[("file", Some("brief.md"), doc)])).await;
     assert_eq!(code, StatusCode::NOT_FOUND, "{body}");
-    assert!(body["error"].as_str().unwrap().contains("aiv"));
+    assert!(
+        body["error"].as_str().unwrap().contains("script.propose"),
+        "{body}"
+    );
 
     let cap_dir = fake_aiv(root.path());
     let pool = app::open_workspace(root.path()).await.unwrap();
@@ -726,7 +738,7 @@ async fn person_capabilities_bind_builtin_and_external() {
     );
     assert_eq!(
         arr.iter().filter(|c| c["loaded"] == true).count(),
-        9,
+        app::catalog::BUILTINS.len(),
         "{caps}"
     );
     // 基本能力不能卸下
@@ -965,4 +977,55 @@ async fn versions_preserve_history_and_isolate_people() {
         json_call(&app, &format!("{a}/documents"), Value::Null).await,
         json!([])
     );
+}
+
+#[tokio::test]
+async fn profile_history_and_stale_restore() {
+    let (_root, app) = setup().await;
+    let base = person(&app).await;
+    let original = json_call(&app, &base, Value::Null).await;
+    let change = json!({"base":original["person"],"state":"paused","name":"新名字","bio":"简介"});
+    let profile = json_call(&app, &format!("{base}/profile"), change.clone()).await;
+    assert_eq!(profile["lifecycle_state"], "paused");
+    call(
+        &app,
+        &format!("{base}/profile"),
+        Some(change.to_string().into_bytes()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    json_call(
+        &app,
+        &format!("{base}/profile"),
+        json!({"base":profile,"state":"active","name":"新名字","bio":"简介"}),
+    )
+    .await;
+    let a = json_call(
+        &app,
+        &format!("{base}/persona"),
+        json!({"base":null,"content":"第一版"}),
+    )
+    .await;
+    let b = json_call(
+        &app,
+        &format!("{base}/persona"),
+        json!({"base":a["revision"],"content":"第二版"}),
+    )
+    .await;
+    let path = format!("{base}/persona/{}", a["revision"].as_str().unwrap());
+    let diff = json_call(&app, &format!("{path}/diff"), Value::Null).await;
+    assert!(diff["diff"].as_str().unwrap().contains("+第一版"));
+    let body = json!({"base":b["revision"]});
+    json_call(&app, &format!("{path}/restore"), body.clone()).await;
+    call(
+        &app,
+        &format!("{path}/restore"),
+        Some(body.to_string().into_bytes()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let detail = json_call(&app, &base, Value::Null).await;
+    assert_eq!(detail["persona"], "第一版");
+    assert_eq!(detail["snapshot_matches"], false);
+    assert_eq!(detail["history"].as_array().unwrap().len(), 3);
 }

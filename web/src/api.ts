@@ -1,8 +1,9 @@
-export interface Person { person_id: string; display_name: string; bio: string; current_branch: string; completion?: { done: number; total: number; next: string; capabilities?: { loaded: number; external_loaded: number } } }
+export interface Person { lifecycle_state: string; person_id: string; display_name: string; bio: string; current_branch: string; completion?: { done: number; total: number; next: string; capabilities?: { loaded: number; external_loaded: number } } }
 export interface Model { id: string; provider: string; model: string }
 export interface Session { conversation_id: string; person_id: string; model_profile: string; title: string; updated_at: string }
 export interface Home { workspace: string; people: Person[]; models: Model[]; sessions: Session[] }
 export interface Detail {
+  history: {revision_id:string;status:string;published_at:string|null}[]; snapshot_matches:boolean
   person: Person; base: string | null; persona: string | null; model: string | null
   commits: { commit_id: string; message: string; committed_at: string }[]
   assets: { id: string; kind: string; name: string | null; date: string }[]

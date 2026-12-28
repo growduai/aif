@@ -20,7 +20,32 @@ const messages = ref<Message[]>([]), log = ref<HTMLElement>(), upload = ref<HTML
 const editingBase = ref<string | null>(null)
 const modelKnown = computed(() => model.value === 'mock' || props.home.models.some(m => m.id === model.value))
 const kinds: Record<string,string> = { voice: '声音', image: '图片', video: '视频' }
-const image = portrait(props.person.display_name)
+const image = computed(()=>portrait(props.person.display_name))
+const profile = ref({name:'',bio:'',state:'active'})
+const selected = ref(''), difference = ref('')
+function saveProfile() {
+  run(async()=>{
+    await api(path+'/profile',{...profile.value,base:detail.value!.person})
+    await refresh()
+    await props.reload()
+    notice.value='人物资料已保存。'
+  })
+}
+function compareRevision(rid:string) {
+  run(async()=>{
+    const result=await api<{diff:string}>(path+'/persona/'+rid+'/diff')
+    selected.value=rid
+    difference.value=result.diff
+  })
+}
+function restoreRevision() {
+  if (!confirm('将所选历史人格发布为新修订，保留当前修订。继续吗？')) return
+  run(async()=>{
+    await api(path+'/persona/'+selected.value+'/restore',{base:detail.value!.base})
+    await refresh(true)
+    notice.value='已恢复为新修订。请在版本页保存人物快照。'
+  })
+}
 function clear() { error.value = ''; notice.value = '' }
 async function run(fn: () => Promise<void>) {
   if (busy.value) return
@@ -34,6 +59,8 @@ async function refresh(reset = false) {
     persona.value = current.persona ?? ''
     editingBase.value = current.base
   }
+  selected.value=''
+  profile.value={name:current.person.display_name,bio:current.person.bio,state:current.person.lifecycle_state}
   detail.value = current
 }
 function scroll() { nextTick(() => { if (log.value) log.value.scrollTop = log.value.scrollHeight }) }
@@ -120,6 +147,16 @@ function download() {
   <section class="studio">
     <div class="identity row"><img :src="image" alt=""><div><h1>{{ person.display_name }}</h1>
       <small>{{ person.bio || '数字人' }} · {{ id.slice(-5) }}</small></div></div>
+    <details v-if="detail">
+      <summary>人物资料 · {{ detail.person.lifecycle_state==='active'?'使用中':detail.person.lifecycle_state==='paused'?'已停用':'已归档' }}</summary>
+      <form class="pane" @submit.prevent="saveProfile">
+        <label>名称<input v-model="profile.name" maxlength="40" required></label>
+        <label>简介<input v-model="profile.bio" maxlength="160"></label>
+        <label>状态<select v-model="profile.state"><option value="active">启用</option><option value="paused">停用</option><option value="archived">归档</option></select></label>
+        <small>停用和归档保留数据，停止发起新对话和任务。选择启用可恢复。</small>
+        <button class="primary" :disabled="busy || !profile.name.trim()">保存资料</button>
+      </form>
+    </details>
     <nav><button v-for="[label, icon] in tabs" :key="label" :disabled="busy" :aria-current="label===tab" @click="tab=label; clear(); scroll()">
       <component :is="icon"/>{{ label }}</button></nav>
     <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
@@ -163,10 +200,20 @@ function download() {
       </div>
       <div v-if="tab==='人格'" class="pane">
         <h2>人格设定</h2><p>用第一人称写「我是谁、对谁说话、怎么说、什么不做」。用第三人称介绍人物时，模型会把它当成资料而不是自己的身份。发布后的下一轮对话生效；换了身份建议新建对话，旧回答会留在上下文里。</p>
+        <p v-if="!detail.snapshot_matches" role="status">当前人格与分支快照不同。<button class="plain" @click="tab='版本'">前往保存版本</button></p>
         <textarea v-model="persona" aria-label="人格设定" rows="14" maxlength="32000" placeholder="例如：我是一位耐心的编辑，面向第一次写长文的作者。我先问清读者和目标，再给具体的修改建议。&#10;&#10;# Identity&#10;…&#10;&#10;# Tone&#10;…&#10;&#10;# Stance&#10;…"></textarea>
         <div class="row"><small>{{ detail.base ? '当前版本 · ' + detail.base.slice(-8) : '尚未发布' }}</small>
           <button v-if="!detail.persona" class="plain" :disabled="busy" @click="fillTemplate">填入模板</button><span class="spacer"></span>
           <button class="primary" :disabled="busy || !persona.trim() || persona.trim()===detail.persona" @click="publish">发布人格</button></div>
+        <details v-if="detail.history.some(r=>r.status==='archived')">
+          <summary>历史人格与恢复</summary>
+          <button v-for="r in detail.history.filter(r=>r.status==='archived')" :key="r.revision_id" class="plain" :disabled="busy" @click="compareRevision(r.revision_id)">比较 {{ r.published_at ? date(r.published_at) : '' }} · {{ r.revision_id.slice(-8) }}</button>
+          <template v-if="selected">
+            <p>与 {{ selected.slice(-8) }} 比较，减号表示当前内容，加号表示恢复后的内容。</p>
+            <pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ difference || '两版内容一致' }}</pre>
+            <button :disabled="busy || !difference || persona!==detail.persona || detail.person.lifecycle_state!=='active'" @click="restoreRevision">恢复为新修订</button>
+          </template>
+        </details>
       </div>
       <div v-if="tab==='素材'" class="pane">
         <h2>人物素材</h2><p>登记图片、音频和视频（单个最大 32 MiB）。素材独立保存，不会自动绑定为形象或声音。</p>
