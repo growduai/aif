@@ -26,7 +26,7 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 - `src/api/studio.rs` 是 CLI `aip presentation studio` 和向导的 Web 入口，每个写操作都直接调用 `app::studio::run` 的同一个 `Action`，不在 Web 层复制确认、引用校验或保存逻辑。候选内容只按对象哈希读取。制作记录和任务列表只读。不接受服务器文件路径。文件经进程私有临时目录交给库。素材原名仅作为备注；持久数据由 AIP 对象库保存。人物包检查体积、目录结构和 ID 后由 `app::exchange` 校验、导入或导出。导出的是分支头，不包含未提交内容、对话、密钥或独立登记素材。导入不等同于完整历史还原。
 
 - `src/api/tasks.rs` 的图文任务直接调用 `app::adapt::create_article_task`：库负责声明输入摘要、暂存文件、调用 aid 和审核门，AIF 只收集用户选择的文件。产物只按任务步骤登记的路径读取并复核摘要。
-- `src/api/production.rs` 直接调用 `app::production` 的 create 与 resume，与 CLI `aip production create/resume` 同一套步骤、审核门和回执：页面只收集来源文件（.md/.txt，8 MiB 内，保留原文件名）并传入标题和字数上限；resume 返回制作记录和最需要人工处理的任务。是否可新建以能力报告为准（aiv 已安装、启用、无缺失项并授予全部声明权限），不在 Web 层重复判断。配音候选生成和成片导出仍在 CLI。
+- `src/api/production.rs` 直接调用 `app::production` 的 create 与 resume，与 CLI `aip production create/resume` 同一套步骤、审核门和回执：页面只收集来源文件（.md/.txt，8 MiB 内，保留原文件名）并传入标题和字数上限；阶段顺序、阶段标题与「还缺什么」由能力清单的 `pipelines` 声明给出，页面照着显示，不在自己的代码里写死阶段名。resume 返回制作记录、`pending`（现在等人做的事：缺材料或停在审核门）与最需要人工处理的任务。是否可新建以能力报告为准（声明了流水线的能力已安装、启用、无缺失项并授予全部声明权限），不在 Web 层重复判断。配音候选生成和成片导出仍在 CLI。
 - `src/api/tasks.rs` 调用 `app::task` 的 show、pause、cancel、accept_checked 和 `app::script_review::review`。页面只渲染 `actions` 里列出的按钮，动作后返回同一份详情，状态变化以服务端为准。{nl}- `src/api/capabilities.rs` 直接调用 `app::capability` 的启停、授权、撤销、卸载和只读报告 `report`。报告由库逐项容错生成，AIF 不写 SQL。
 - `src/api/files.rs` 只接收用户选择的字节，不接受服务器文件路径。文件经进程私有临时目录交给库。素材原名仅作为备注；持久数据由 AIP 对象库保存。人物包检查体积、目录结构和 ID 后由 `app::exchange` 校验、导入或导出。导出的是分支头，不包含未提交内容、对话、密钥或独立登记素材。导入不等同于完整历史还原。
 
@@ -54,14 +54,14 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 | POST | `people/{id}/tasks/{tid}/resume` | 继续已暂停的任务（与 CLI `aip task resume` 相同用例），返回运行后的任务详情 |
 | POST | `people/{id}/tasks/{tid}/resolve` | `{step, confirm: true, output_refs: {…}}` 人工核实后回填证据，或 `{step, reset: true}` 核实无副作用后允许重试；仅 NeedsHuman/ReviewRequired，confirm 与 reset 二选一；回填后任务转 Paused |{nl}| POST | `people/{id}/tasks/{tid}/accept` | 口播任务传 `{sha256}` 且必须等于当前待审稿；无口播稿的审核任务传 `{{}}` |{nl}| POST | `people/{id}/tasks/{tid}/return`、`revise` | `{{note}}` 退回待审稿；`{{body}}` 在退回后保存新一版待审稿 |{nl}| GET | `operations` | 已登记操作（能力、输入形态、平台、外部影响、是否审核）与本工作区是否可用 |
 | POST | `people/{id}/tasks/article` | multipart：`platform`、可选 `title`、多个 `file`；一篇 .md/.txt 加最多 20 张图，单文件 32 MiB，合计 128 MiB。保留原文件名 |
-| POST | `people/{id}/tasks/production` | multipart：可选 `title`（200 字内）、可选 `max_chars`（1–10000，默认 20）、恰好一个 `file`（.md/.txt，UTF-8，8 MiB 内）。创建制作记录并运行口播草稿任务，返回 `production_id`、`script_task_id`、`task_state`；aiv 未安装或未启用返回 404，同一来源已有进行中的制作返回 409 |
-| POST | `people/{id}/productions/{pid}/resume` | `{subtitle_chars?}`：推进到下一个人工门，返回 `resume`（库的结果）、`production`（制作记录）和 `open_task`（待人工处理的任务 ID，可空） |
+| POST | `people/{id}/tasks/production` | multipart：可选 `title`（200 字内）、可选 `max_chars`（1–10000，默认 20）、恰好一个 `file`（.md/.txt，UTF-8，8 MiB 内）。按能力声明的流水线创建制作记录并推进到第一个人工门，返回 `production_id`、`pipeline`、`stage`、`task_id`、`task_state`、`stages`（阶段列表：名称、标题、状态、任务 id、还缺什么）与 `source_name`；工作区没有可用流水线或该能力未启用返回 404，同一来源已有进行中的制作返回 409 |
+| POST | `people/{id}/productions/{pid}/resume` | `{subtitle_chars?, max_chars?}`：推进一个阶段（跳过已完成的阶段），返回 `resume`（库的结果）、`production`（制作记录）、`pending`（现在等人做的事：`material` 缺上游材料或 `review` 停在审核门，含阶段名、标题、任务 id、缺项）与 `open_task`（待人工处理的任务 ID，可空） |
 | POST | `people/{id}/tasks/check` | `{source,step,index,platform,account,visibility,title?}`：从已完成任务的登记产物创建只读的分发检查任务，产物按摘要复核后暂存 |
 | GET | `people/{id}/tasks/{tid}/artifacts/{step}/{index}` | 按能力响应登记的路径与摘要复核后返回产物；预览以严格 CSP 和 sandbox 返回，其他类型作为下载 |
 | POST | `capabilities/install` | multipart `package`（能力目录 ZIP，≤64 MiB，解压 ≤256 MiB，≤5000 项）。拒绝绝对路径、`..` 与符号链接；解到工作区 `extensions/<清单 id>`，已存在返回 409；按清单登记，默认禁用 |
 | GET | `capabilities` | 已安装能力的版本、来源、入口、操作、权限、已授权项和缺失项；另有清单 `[meta]` 的名称、简介、详细说明、逐项操作 / 权限说明（缺省时用 AIP 对通用操作与权限的说明补齐）、根目录 README 前 32k 字符、已加载该能力的人物 |
 | GET | `capabilities/builtins` | 内置能力目录：id、标题、简介、详细说明（Markdown）、是否基本能力 |
-| GET | `capabilities/market` | 市场条目：AIP 目录中的系列能力（aid、aiu、aik、aiv）与已安装但不在目录里的能力；每项带安装 / 启用 / 可用状态、操作、已登记操作、问题与已加载人物 |
+| GET | `capabilities/market` | 市场条目：工作区能看到的扩展目录里声明的能力（未安装）与已安装的能力；文案与提供方都取自各能力自己的清单；每项带安装 / 启用 / 可用状态、操作、已登记操作、问题与已加载人物 |
 | GET | `capabilities/guide` | `{protocol, steps}`：协议 v1 说明与「自己制作能力」的步骤（Markdown） |
 | POST | `capabilities/scaffold` | 脚手架规格 `{id, name, summary, description, language, operations{op:desc}, permissions[]}` → ZIP（`<id>/capability.toml` 在根） |
 | POST | `capabilities/install-dir` | `{path}`：从本机目录安装（只登记路径，不复制文件）；已安装则 409 |
@@ -81,7 +81,7 @@ Vue 3 / TypeScript ──同源 HTTP + POST SSE── Axum (127.0.0.1)
 3. 发布人格、登记一张自有图片、保存版本、导出 `.aip` 并在原工作区导入。两张卡片 ID 不同，副本可查看已发布人格，不显示原会话。
 4. 本地测试服务模拟 Ollama `/api/chat`：检查请求含已发布人格、分块中文及末帧正文完整，检查失败不自动重发。无需真实密钥。让模拟回复包含标题、列表、表格、代码块以及 `<script>`、`javascript:` 链接、带 `onerror` 的外链图片、`<iframe>`、内联 `style`：页面应渲染前四项、移除后五项，不发起任何远端请求。
 9. 对已完成的图文任务点「分发前检查」，填账号引用：生成检查任务，`check_report` 顶部给出「暂不能发布：platform_limits」这样的人话摘要，下方是原始报告；任务详情切换时必须重新加载。
-10. 安装并启用 aiv 后，在「制作记录」选一篇 .md 新建制作：出现口播任务并进入待审核，详情显示口播稿可退回、修订、接受；接受后点「继续」，记录阶段依次变为配音、分镜、渲染，每次都停在对应任务的人工门。未安装或未授权 aiv 时表单显示原因，不提供提交。
+10. 安装并启用 aiv 后，在「制作记录」选一篇 .md 新建制作：出现口播任务并进入待审核，详情显示口播稿可退回、修订、接受；接受后点「继续」，记录按能力声明的流水线推进，每步都停在对应任务的人工门；页面显示的阶段名与标题取自清单，不写死「口播/配音/分镜/渲染」。未安装、未授权或工作区没有可用流水线时表单显示原因，不提供提交。
 8. 安装并启用 aid 后，在「制作」页选一篇 .md 和一张图新建图文任务：任务进入待审核，产物列出 article_bundle 与 preview，预览可在新窗口打开，下载得到 ZIP。移走图片再试，任务应失败并显示 ASSET_MISSING。
 7. 在 CLI 创建并运行一个带审核步骤的任务，在「制作」页点开任务：核对步骤与校验结果，接受后状态变为已完成且不再出现动作。口播任务的退回、修订、接受按同一入口验证。{nl}6. 在 CLI 安装一个能力后打开「能力管理」：核对来源、入口和操作，授予一项权限并启用，再撤销和禁用。移走能力目录后刷新，应显示缺失项且只能卸载。
 5. 在「制作」页依次导入 WAV、PNG、单行品牌名、PNG、MP4、MP4 并逐项确认，检查预览与首页计数；跳步导入应被拒绝。选回历史候选后再次确认，最后保存提交并在「版本」中看到记录。

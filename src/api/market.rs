@@ -218,7 +218,7 @@ pub(super) async fn try_run(State(ws): State<Shared>, Json(input): Json<Try>) ->
     .await;
     Ok(Json(json!({
         "trial": trial,
-        "sample_input": {"path": "in/sample.md", "sha256": format!("$sample")},
+        "sample_input": {"path": "in/sample.md", "sha256": "$sample"},
         "task_dir": task_dir.display().to_string(),
         "response": match &response { Ok(r) => json!(r), Err(_) => Value::Null },
         "error": match &response { Ok(_) => Value::Null, Err(e) => json!({"code": e.code(), "message": e.to_string()}) },

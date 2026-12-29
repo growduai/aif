@@ -129,13 +129,19 @@ pub(super) async fn create(
         (!title.is_empty()).then_some(title),
         "production",
         max_chars,
+        // 字幕字数与口播字数同源：字幕一行放不下就换行。
+        max_chars,
+        None,
     )
     .await
     .map_err(usage_error)?;
     Ok(Json(json!({
         "production_id": created["production_id"],
-        "script_task_id": created["script_task_id"],
+        "pipeline": created["pipeline"],
+        "stage": created["stage"],
+        "task_id": created["task_id"],
         "task_state": created["task_state"],
+        "stages": created["stages"],
         "source_name": source_name,
     })))
 }
@@ -144,6 +150,8 @@ pub(super) async fn create(
 pub(super) struct Resume {
     #[serde(default)]
     subtitle_chars: Option<i64>,
+    #[serde(default)]
+    max_chars: Option<i64>,
 }
 
 /// 推进到下一个人工门。返回制作记录和最需要人工处理的任务（若有），
@@ -156,29 +164,73 @@ pub(super) async fn resume(
     if !safe_id(&pid) {
         return Err(missing());
     }
-    let subtitle_chars = chars(input.subtitle_chars.unwrap_or(DEFAULT_CHARS))?;
+    let subtitle_chars = input.subtitle_chars.map(chars).transpose()?;
+    let max_chars = input.max_chars.map(chars).transpose()?;
     let _guard = ws.lock()?;
     let person = ws.person(&id).await?;
-    let result =
-        app::production::resume(&ws.pool, &ws.root, &person.person_id, &pid, subtitle_chars)
-            .await
-            .map_err(usage_error)?;
-    let status = app::production::status(&ws.pool, &person.person_id, &pid)
+    let result = app::production::resume(
+        &ws.pool,
+        &ws.root,
+        &person.person_id,
+        &pid,
+        max_chars,
+        subtitle_chars,
+    )
+    .await
+    .map_err(usage_error)?;
+    let status = app::production::status(&ws.pool, &ws.root, &person.person_id, &pid)
         .await
         .map_err(usage_error)?;
     let p = &status["production"];
-    let open_task = match p["stage"].as_str() {
-        Some("script" | "storyboard") => p["storyboard_task_id"]
-            .as_str()
-            .or(p["script_task_id"].as_str()),
-        Some("render" | "review") => p["render_task_id"]
-            .as_str()
-            .or(p["storyboard_task_id"].as_str()),
-        _ => None,
-    };
+    // 人现在要做什么：阶段声明说缺什么就报缺什么，宿主不替能力方编。
+    let (pending, open_task) = pending_work(p);
     Ok(Json(json!({
         "resume": result,
         "production": p,
+        "pending": pending,
         "open_task": open_task,
     })))
+}
+
+/// 制作记录里现在等人做的事：缺上游材料的阶段，或停在人工审核门的阶段。
+///
+/// 阶段 id 与缺什么由能力清单声明，页面照着显示，不在自己的代码里写死阶段名。
+fn pending_work(production: &serde_json::Value) -> (Value, Value) {
+    let stages = production["stages"].as_array().cloned().unwrap_or_default();
+    for stage in &stages {
+        let missing = stage["needs"].as_array().cloned().unwrap_or_default();
+        if missing.is_empty() {
+            continue;
+        }
+        let task = stage["context_task_id"]
+            .as_str()
+            .or(stage["task_id"].as_str())
+            .unwrap_or_default();
+        return (
+            json!({
+                "kind": "material",
+                "stage_id": stage["stage_id"],
+                "title": stage["title"],
+                "task_id": task,
+                "missing": missing,
+            }),
+            json!(task),
+        );
+    }
+    for stage in &stages {
+        if stage["state"].as_str() == Some("review") {
+            let task = stage["task_id"].as_str().unwrap_or_default();
+            return (
+                json!({
+                    "kind": "review",
+                    "stage_id": stage["stage_id"],
+                    "title": stage["title"],
+                    "task_id": task,
+                    "missing": [],
+                }),
+                json!(task),
+            );
+        }
+    }
+    (Value::Null, Value::Null)
 }

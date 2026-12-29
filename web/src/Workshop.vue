@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, History, Upload } from 'lucide-vue-next'
-import { date, explain, request, type Capability, type Detail, type Operation, type Person, type Studio, type TaskDetail as TaskDetailData } from './api'
+import { date, explain, request, type Capability, type Detail, type Operation, type Person, type Production, type ProductionStage, type Studio, type TaskDetail as TaskDetailData } from './api'
 import TaskDetail from './TaskDetail.vue'
 
 const props = defineProps<{ person: Person; detail: Detail; reload: () => Promise<void> }>()
@@ -9,7 +9,7 @@ const emit = defineEmits<{ busy: [value: boolean] }>()
 const id = props.person.person_id, path = `people/${id}`
 const data = ref<Studio>(), busy = ref(false), error = ref(''), notice = ref('')
 type Role = keyof typeof labels
-const role = ref<Role>('voice'), url = ref(''), productions = ref<Record<string,string>[]>([]), tasks = ref<Record<string,unknown>[]>([])
+const role = ref<Role>('voice'), url = ref(''), productions = ref<Production[]>([]), tasks = ref<Record<string,unknown>[]>([])
 const provider = ref(''), model = ref(''), voice = ref(''), prompt = ref(''), file = ref<File>(), pick = ref<HTMLInputElement>()
 const note = ref(''), importRole = ref<Role>('voice'), openTask = ref('')
 const personCaps = ref<Record<string, boolean>>({}), ops = ref<Operation[]>([]), articleTitle = ref(''), articleFiles = ref<FileList>(), articlePick = ref<HTMLInputElement>()
@@ -141,7 +141,7 @@ function createProduction() {
     const r = await (await request(`${path}/tasks/production`, form)).json()
     prodTitle.value = ''; prodFile.value = undefined
     if (prodPick.value) prodPick.value.value = ''
-    await reloadLists(); openTask.value = r.script_task_id
+    await reloadLists(); openTask.value = r.task_id
     notice.value = '制作已创建，口播稿任务正在运行。'
   })
 }
@@ -182,7 +182,9 @@ function resumeProduction(pid: string) {
     await reloadLists()
     stopPreview(); narrationTask.value = ""
     if (r.open_task) openTask.value = r.open_task
-    notice.value = `制作已推进到「${stage(r.production.stage)}」。` + (!r.open_task && r.production.stage==='narration' ? ' 请打开配音审核。' : '')
+    const missing = r.pending && r.pending.kind === 'material' ? r.pending.missing : []
+    notice.value = `制作已推进到「${stageTitle(r.production)}」。`
+      + (missing.length ? ` 还缺：${missing.map((m: {item:string}) => m.item).join('、')}。` : '')
   })
 }
 function save() {
@@ -191,9 +193,20 @@ function save() {
 function onPick(e: Event) { file.value = (e.target as HTMLInputElement).files?.[0] }
 const states: Record<string,string> = { Running: '进行中', Paused: '已暂停', NeedsHuman: '待人工处理', ReviewRequired: '待审核', Completed: '已完成', Failed: '失败', Cancelled: '已取消' }
 function state(s: unknown) { return states[s as string] || s }
-const stages: Record<string,string> = { script: '口播', narration: '配音', storyboard: '分镜', render: '渲染', review: '成片复核', exported: '已导出' }
 const pstatus: Record<string,string> = { active: '进行中', paused: '已暂停', completed: '已完成' }
-function stage(s: unknown) { return stages[s as string] || s }
+// 阶段叫什么由能力清单决定：页面不内置阶段名。
+function stageTitle(p: Production | undefined) {
+  const id = p?.stage
+  const found = (p?.stages || []).find((s: ProductionStage) => s.stage_id === id)
+  return found?.title || id || ''
+}
+// 还缺上游材料的那一步：材料挂在它的上游任务上，页面照着显示。
+function pendingTask(p: Production) {
+  for (const s of p.stages || []) {
+    if (s.needs && s.needs.length) return s.context_task_id || s.task_id || ''
+  }
+  return ''
+}
 </script>
 
 <template>
@@ -263,24 +276,24 @@ function stage(s: unknown) { return stages[s as string] || s }
         <small v-else>制作任务需要 aiv 能力已启用并授予全部权限。{{ aiv.issues.length ? '当前能力有缺失项，见「能力管理」。' : '请在「能力管理」中启用并授权。' }}</small>
       </form>
       <div class="list"><div v-for="p in productions" :key="p.production_id">
-        <div class="row wrap"><strong>{{ p.title }}</strong>{{ stage(p.stage) }} · {{ pstatus[p.status] || p.status }}
+        <div class="row wrap"><strong>{{ p.title }}</strong>{{ stageTitle(p) }} · {{ pstatus[p.status] || p.status }}
           <span class="spacer"></span><small>{{ date(p.updated_at) }}</small>
-          <button v-if="p.stage==='narration' && personLoaded('aip.narration')" :disabled="busy" @click="narration(p.script_task_id)">配音审核</button>
+          <button v-if="pendingTask(p) && personLoaded('aip.narration')" :disabled="busy" @click="narration(pendingTask(p))">配音审核</button>
           <button v-if="p.status !== 'completed'" class="plain" :disabled="busy" @click="resumeProduction(p.production_id)">继续</button>
         </div>
-        <small v-if="p.stage==='narration' && !personLoaded('aip.narration')">请在人物能力页加载口播能力。</small>
-        <section v-else-if="p.stage==='narration' && narrationTask===p.script_task_id">
-          <div class="row wrap"><button class="primary" :disabled="busy" @click="narration(p.script_task_id,'generate')">仅本地生成</button>
-            <button :disabled="busy" @click="narration(p.script_task_id,'remote')">允许远程生成</button>
+        <small v-if="pendingTask(p) && !personLoaded('aip.narration')">请在人物能力页加载口播能力。</small>
+        <section v-else-if="pendingTask(p) && narrationTask===pendingTask(p)">
+          <div class="row wrap"><button class="primary" :disabled="busy" @click="narration(pendingTask(p),'generate')">仅本地生成</button>
+            <button :disabled="busy" @click="narration(pendingTask(p),'remote')">允许远程生成</button>
             <small>使用人物当前音色。相同请求会复用待审核候选。</small></div>
           <p v-if="!takes.length">尚无配音，请先配置人物声音和语音服务。</p>
           <div v-for="t in takes" :key="t.candidate_id" class="row wrap">
             <small>{{ date(t.created_at) }} · {{ t.provider_id }} · {{ t.status==='pending'?'待审核':t.status==='accepted'?'已采用':'已退回' }} {{ t.note }}</small>
-            <button :disabled="busy" @click="narration(p.script_task_id,'preview',t.candidate_id)">试听</button>
+            <button :disabled="busy" @click="narration(pendingTask(p),'preview',t.candidate_id)">试听</button>
             <audio v-if="playing===t.candidate_id" :src="sound" controls autoplay></audio>
             <template v-if="t.status==='pending'">
-              <button :disabled="busy" @click="narration(p.script_task_id,'accept',t.candidate_id)">采用</button>
-              <button :disabled="busy" @click="narration(p.script_task_id,'reject',t.candidate_id)">退回</button>
+              <button :disabled="busy" @click="narration(pendingTask(p),'accept',t.candidate_id)">采用</button>
+              <button :disabled="busy" @click="narration(pendingTask(p),'reject',t.candidate_id)">退回</button>
             </template>
           </div>
         </section>

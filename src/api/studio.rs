@@ -334,7 +334,7 @@ pub(super) async fn import(
 
 pub(super) async fn productions(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
     ws.person(&id).await?;
-    Ok(Json(production::list(&ws.pool, &id).await?))
+    Ok(Json(production::list(&ws.pool, &ws.root, &id).await?))
 }
 pub(super) async fn tasks(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
     ws.person(&id).await?;

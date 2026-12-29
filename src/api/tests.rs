@@ -523,21 +523,63 @@ async fn task_review_flow_without_script() {
     pool.close().await;
 }
 
+/// 假 aid：清单声明 article.adapt（支持哪些平台也由清单说）。
+fn fake_aid(root: &std::path::Path) -> std::path::PathBuf {
+    let cap = root.join("extensions").join("aid");
+    let bin = cap.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    #[cfg(windows)]
+    let entry = {
+        std::fs::write(bin.join("aid.cmd"), "@echo off\r\nexit 0\r\n").unwrap();
+        "bin/aid.cmd"
+    };
+    #[cfg(not(windows))]
+    let entry = {
+        let path = bin.join("aid");
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        "bin/aid"
+    };
+    std::fs::write(
+        cap.join("capability.toml"),
+        format!("id=\"aid\"\nversion=\"0.0.0-test\"\nprotocol=1\nentry=\"{entry}\"\noperations=[\"article.adapt\"]\npermissions=[\"input.read\",\"output.write\"]\n\n[operation_specs.\"article.adapt\"]\ntitle=\"图文适配\"\nplatforms=[\"wechat\"]\nexternal=\"none\"\nreview=true\nreview_artifact=\"article_bundle\"\n"),
+    )
+    .unwrap();
+    cap
+}
+
 #[tokio::test]
 async fn operations_registry_and_article_task_validation() {
-    let (_root, app) = setup().await;
+    let (root, app) = setup().await;
+    // 没装能力时宿主不认识任何操作：登记表来自已安装能力的清单。
+    let ops = json_call(&app, "/api/operations", Value::Null).await;
+    assert_eq!(ops.as_array().unwrap().len(), 0, "{ops:?}");
+    let cap_dir = fake_aid(root.path());
+    let pool = app::open_workspace(root.path()).await.unwrap();
+    let cap = app::capability::load(&cap_dir).unwrap();
+    app::capability::install(&pool, &cap).await.unwrap();
+    app::capability::set_enabled(&pool, "aid", true)
+        .await
+        .unwrap();
+    for permission in ["input.read", "output.write"] {
+        app::capability::grant_installed(&pool, "aid", permission, "user")
+            .await
+            .unwrap();
+    }
     let ops = json_call(&app, "/api/operations", Value::Null).await;
     let ops = ops.as_array().unwrap();
-    assert_eq!(ops.len(), 4, "{ops:?}");
+    assert_eq!(ops.len(), 1, "{ops:?}");
     let adapt = ops
         .iter()
         .find(|o| o["operation"] == "article.adapt")
         .unwrap();
+    // 支持哪些平台由清单声明，宿主不内置
     assert_eq!(adapt["platforms"], json!(["wechat"]));
-    assert_eq!(adapt["installed"], false);
-    assert!(ops
-        .iter()
-        .any(|o| o["operation"] == "publish.submit" && o["external"] == "publish"));
+    assert_eq!(adapt["installed"], true);
     let base = person(&app).await;
     // 多部分表单：平台不受支持 → 400；没有文档 → 400
     let body = |fields: &[(&str, &str, &[u8])]| {
@@ -619,7 +661,7 @@ printf '{"protocol":1,"request_id":"%s","ok":true,"artifacts":[{"kind":"script",
     };
     std::fs::write(
         cap.join("capability.toml"),
-        format!("id=\"aiv\"\nversion=\"0.0.0-test\"\nprotocol=1\nentry=\"{entry}\"\noperations=[\"script.propose\"]\npermissions=[\"input.read\",\"output.write\"]\n\n[operation_specs.\"script.propose\"]\ntitle=\"口播候选\"\nreview=true\nreview_artifact=\"script\"\n"),
+        format!("id=\"aiv\"\nversion=\"0.0.0-test\"\nprotocol=1\nentry=\"{entry}\"\noperations=[\"script.propose\"]\npermissions=[\"input.read\",\"output.write\"]\n\n[operation_specs.\"script.propose\"]\ntitle=\"口播候选\"\nreview=true\nreview_artifact=\"script\"\n\n[pipelines.\"oral\"]\nstages=[{{id=\"script\",operation=\"script.propose\",review=true}}]\n"),
     )
     .unwrap();
     cap
@@ -675,10 +717,7 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     // 未安装提供该操作的能力：404 并说明原因（宿主不按能力 ID 判定）
     let (code, body) = send(&app, &create, form(&[("file", Some("brief.md"), doc)])).await;
     assert_eq!(code, StatusCode::NOT_FOUND, "{body}");
-    assert!(
-        body["error"].as_str().unwrap().contains("script.propose"),
-        "{body}"
-    );
+    assert!(body["error"].as_str().unwrap().contains("流水线"), "{body}");
 
     let cap_dir = fake_aiv(root.path());
     let pool = app::open_workspace(root.path()).await.unwrap();
@@ -715,7 +754,7 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     assert_eq!(code, StatusCode::OK, "{created}");
     assert_eq!(created["task_state"], "ReviewRequired", "{created}");
     assert_eq!(created["source_name"], "brief.md");
-    let tid = created["script_task_id"].as_str().unwrap();
+    let tid = created["task_id"].as_str().unwrap();
     // 同一来源已有进行中的制作 → 409
     assert_eq!(
         send(&app, &create, form(&[("file", Some("brief.md"), doc)]))
@@ -736,7 +775,9 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     let list = json_call(&app, &format!("{base}/productions"), Value::Null).await;
     assert_eq!(list[0]["stage"], "script", "{list}");
     assert_eq!(list[0]["title"], "产品介绍");
-    assert_eq!(list[0]["script_task_id"], tid);
+    // 阶段由能力清单声明，页面不写死阶段名
+    assert_eq!(list[0]["stages"][0]["stage_id"], "script", "{list}");
+    assert_eq!(list[0]["stages"][0]["title"], "口播候选", "{list}");
     let pid = list[0]["production_id"].as_str().unwrap();
 
     // 接受口播稿后继续：没有配音候选时停在配音阶段，不自动生成
@@ -748,14 +789,15 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     .await;
     assert_eq!(accepted["task"]["state"], "Completed", "{accepted}");
     let resumed = json_call(&app, &format!("{base}/productions/{pid}/resume"), json!({})).await;
-    assert_eq!(resumed["production"]["stage"], "narration", "{resumed}");
-    assert_eq!(resumed["open_task"], Value::Null);
-    assert!(resumed["resume"]["next_action"]
-        .as_str()
-        .unwrap()
-        .contains("narration"));
+    // 只有一步的流水线：跑完就是待交付，导出前由人确认
+    assert_eq!(resumed["production"]["stage"], "script", "{resumed}");
+    assert_eq!(resumed["resume"]["next_action"], "export", "{resumed}");
+    assert_eq!(
+        resumed["production"]["stages"][0]["state"], "completed",
+        "{resumed}"
+    );
     let list = json_call(&app, &format!("{base}/productions"), Value::Null).await;
-    assert_eq!(list[0]["stage"], "narration");
+    assert_eq!(list[0]["stage"], "script");
     // 字幕字数非法、制作不存在
     call(
         &app,

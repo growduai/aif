@@ -16,8 +16,17 @@ export interface Candidate {
 export interface Capability {
   id: string; version: string; root: string; enabled: boolean; operations: string[]; entry: string | null
   permissions: string[]; granted: string[]; issues: string[]
-  name: string | null; summary: string; description: string; homepage: string | null; readme: string | null
+  name: string | null; summary: string; description: string; homepage: string | null; provider: string | null
+  readme: string | null
   operation_docs: Record<string, string>; permission_docs: Record<string, string>; loaded_by: string[]
+}
+export interface ProductionStage {
+  stage_id: string; ordinal: number; operation: string; title: string; state: string
+  task_id: string | null; context_task_id: string | null; needs: { item: string; reason: string }[]
+}
+export interface Production {
+  production_id: string; title: string; stage: string | null; status: string; pipeline: string | null
+  stages: ProductionStage[]; options: Record<string, unknown>; updated_at: string
 }
 export interface BuiltinCapability { id: string; title: string; description: string; details: string; core: boolean }
 export interface MarketItem {
