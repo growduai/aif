@@ -219,6 +219,10 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             "/api/people/{id}/tasks/{tid}/narration/{candidate}",
             get(narration::preview),
         )
+        .route(
+            "/api/people/{id}/production-pipelines",
+            get(production::choices),
+        )
         .route("/api/people/{id}/productions", get(studio::productions))
         .route("/api/people/{id}/tasks", get(studio::tasks))
         .route(

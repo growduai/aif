@@ -34,6 +34,24 @@ fn chars(n: i64) -> Result<i64> {
     }
 }
 
+// 此表单只接收文档并进入口播审核，其他类型的流水线使用各自的输入表单。
+async fn choices_for(ws: &Shared, id: &str) -> Result<Vec<String>> {
+    let person = ws.person(id).await?;
+    let mut choices = Vec::new();
+    if app::capability::is_loaded_for_person(&ws.pool, &person.person_id, "aip.production").await? {
+        for flow in app::pipeline::available(&ws.pool, Some(&person.person_id)).await? {
+            if flow.entry().operation == "script.propose" && flow.entry().review {
+                choices.push(flow.selector());
+            }
+        }
+    }
+    Ok(choices)
+}
+
+pub(super) async fn choices(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
+    Ok(Json(json!(choices_for(&ws, &id).await?)))
+}
+
 /// multipart：可选 `title`、可选 `max_chars`、恰好一个 `file`（.md/.txt，UTF-8 文本）。
 /// 创建制作记录并运行口播草稿任务；审稿在任务详情中完成。
 pub(super) async fn create(
@@ -42,6 +60,7 @@ pub(super) async fn create(
     mut multipart: Multipart,
 ) -> Data {
     let mut title = String::new();
+    let mut pipeline = None;
     let mut max_chars = None;
     let mut source: Option<(std::path::PathBuf, String)> = None;
     let dir = tempfile::tempdir().map_err(|_| {
@@ -56,6 +75,9 @@ pub(super) async fn create(
         .map_err(|_| invalid("上传内容不完整。"))?
     {
         match field.name() {
+            Some("pipeline") => {
+                pipeline = Some(field.text().await.map_err(|_| invalid("流水线名称无效"))?)
+            }
             Some("title") => {
                 title = field
                     .text()
@@ -120,7 +142,12 @@ pub(super) async fn create(
     }
     let max_chars = chars(max_chars.unwrap_or(DEFAULT_CHARS))?;
     let _guard = ws.lock()?;
-    ws.person(&id).await?;
+    let choices = choices_for(&ws, &id).await?;
+    let selected = match pipeline {
+        Some(name) if choices.contains(&name) => name,
+        None if choices.len() == 1 => choices[0].clone(),
+        _ => return Err(invalid("请选择当前人物已授权并加载的口播审核流水线。")),
+    };
     let created = app::production::create(
         &ws.pool,
         &ws.root,
@@ -130,7 +157,7 @@ pub(super) async fn create(
         "production",
         max_chars,
         DEFAULT_CHARS,
-        Some("oral-video"),
+        Some(&selected),
     )
     .await
     .map_err(usage_error)?;

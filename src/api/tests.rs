@@ -654,26 +654,32 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     // 缺少视频流水线时明确提示
     let (code, body) = send(&app, &create, form(&[("file", Some("brief.md"), doc)])).await;
     assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
-    assert!(
-        body["error"].as_str().unwrap().contains("oral-video"),
-        "{body}"
-    );
+    assert!(body["error"].as_str().unwrap().contains("流水线"), "{body}");
 
     let cap_dir = fake_aiv(root.path());
+    // 同一操作由不同 ID 和流水线名提供，页面不依赖发行包名称。
+    let manifest = cap_dir.join("capability.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        text.replace("id=\"aiv\"", "id=\"alternate\"")
+            .replace("pipelines.oral-video", "pipelines.lesson"),
+    )
+    .unwrap();
     let pool = app::open_workspace(root.path()).await.unwrap();
     let cap = app::capability::load(&cap_dir).unwrap();
     app::capability::install(&pool, &cap).await.unwrap();
-    app::capability::set_enabled(&pool, "aiv", true)
+    app::capability::set_enabled(&pool, "alternate", true)
         .await
         .unwrap();
     for permission in ["input.read", "output.write"] {
-        app::capability::grant_installed(&pool, "aiv", permission, "user")
+        app::capability::grant_installed(&pool, "alternate", permission, "user")
             .await
             .unwrap();
     }
     // 外部能力安装后默认不加载给任何人物，这里显式加载给测试人物
     for p in app::person::list(&pool).await.unwrap() {
-        app::capability::set_person(&pool, &p.person_id, "aiv", true)
+        app::capability::set_person(&pool, &p.person_id, "alternate", true)
             .await
             .unwrap();
     }
@@ -681,6 +687,21 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     assert_eq!(caps[0]["enabled"], true, "{caps}");
     assert_eq!(caps[0]["issues"], json!([]));
 
+    let choices = json_call(&app, &format!("{base}/production-pipelines"), Value::Null).await;
+    assert_eq!(choices, json!(["alternate:lesson"]));
+    assert_eq!(
+        send(
+            &app,
+            &create,
+            form(&[
+                ("pipeline", None, b"other:oral-video"),
+                ("file", Some("brief.md"), doc)
+            ])
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
     // 新建制作：口播任务运行到待审核，审稿快照来自能力回执
     let (code, created) = send(
         &app,
