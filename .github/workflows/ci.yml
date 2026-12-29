@@ -1,0 +1,44 @@
+name: AIF checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust 门禁
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # aif 依赖 ../aip，两个仓摆成兄弟目录，路径依赖才成立。
+      - uses: actions/checkout@v4
+        with:
+          path: repo/aif
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/aip
+          path: repo/aip
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: 构建前端（build.rs 需要 web/dist）
+        working-directory: repo/aif
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+      - name: 准备 Rust 工具链
+        run: rustup default stable
+      - name: 格式与静态检查
+        working-directory: repo/aif
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets
+      - name: 跑测试
+        working-directory: repo/aif
+        run: cargo test --locked
