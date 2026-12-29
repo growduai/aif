@@ -477,16 +477,43 @@ async fn task_review_flow_without_script() {
 
 #[tokio::test]
 async fn operations_registry_and_article_task_validation() {
-    let (_root, app) = setup().await;
+    let (root, app) = setup().await;
+    assert_eq!(
+        json_call(&app, "/api/operations", Value::Null).await,
+        json!([])
+    );
+    let pool = app::open_workspace(root.path()).await.unwrap();
+    let dir = fake_aiv(root.path());
+    let manifest = dir.join("capability.toml");
+    let original = std::fs::read_to_string(&manifest).unwrap();
+    let header = original.split_once("operations=").unwrap().0;
+    std::fs::write(
+        manifest,
+        format!(
+            r#"{header}operations=["article.adapt","publish.submit"]
+permissions=["input.read","output.write"]
+[operation_specs."article.adapt"]
+title="图文适配"
+platforms=["wechat"]
+[operation_specs."publish.submit"]
+title="草稿"
+external="publish"
+platforms=["wechat"]
+"#
+        ),
+    )
+    .unwrap();
+    let cap = app::capability::load(&dir).unwrap();
+    app::capability::install(&pool, &cap).await.unwrap();
     let ops = json_call(&app, "/api/operations", Value::Null).await;
     let ops = ops.as_array().unwrap();
-    assert_eq!(ops.len(), 4, "{ops:?}");
+    assert_eq!(ops.len(), 2, "{ops:?}");
     let adapt = ops
         .iter()
         .find(|o| o["operation"] == "article.adapt")
         .unwrap();
     assert_eq!(adapt["platforms"], json!(["wechat"]));
-    assert_eq!(adapt["installed"], false);
+    assert_eq!(adapt["installed"], true);
     assert!(ops
         .iter()
         .any(|o| o["operation"] == "publish.submit" && o["external"] == "publish"));
@@ -571,7 +598,7 @@ printf '{"protocol":1,"request_id":"%s","ok":true,"artifacts":[{"kind":"script",
     };
     std::fs::write(
         cap.join("capability.toml"),
-        format!("id=\"aiv\"\nversion=\"0.0.0-test\"\nprotocol=1\nentry=\"{entry}\"\noperations=[\"script.propose\"]\npermissions=[\"input.read\",\"output.write\"]\n\n[operation_specs.\"script.propose\"]\ntitle=\"口播候选\"\nreview=true\nreview_artifact=\"script\"\n"),
+        format!("id=\"aiv\"\nversion=\"0.0.0-test\"\nprotocol=1\nentry=\"{entry}\"\noperations=[\"script.propose\",\"storyboard.plan\"]\npermissions=[\"input.read\",\"output.write\"]\n\n[operation_specs.\"script.propose\"]\ntitle=\"口播候选\"\nreview=true\nreview_artifact=\"script\"\n[operation_specs.\"storyboard.plan\"]\ntitle=\"分镜\"\n[pipelines.oral-video]\nstages=[{{id=\"script\",operation=\"script.propose\",review=true}},{{id=\"storyboard\",operation=\"storyboard.plan\",context=[\"recording\"]}}]\n"),
     )
     .unwrap();
     cap
@@ -624,11 +651,11 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     ] {
         assert_eq!(send(&app, &create, bad).await.0, StatusCode::BAD_REQUEST);
     }
-    // 未安装提供该操作的能力：404 并说明原因（宿主不按能力 ID 判定）
+    // 缺少视频流水线时明确提示
     let (code, body) = send(&app, &create, form(&[("file", Some("brief.md"), doc)])).await;
-    assert_eq!(code, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
     assert!(
-        body["error"].as_str().unwrap().contains("script.propose"),
+        body["error"].as_str().unwrap().contains("oral-video"),
         "{body}"
     );
 
@@ -702,10 +729,8 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     let resumed = json_call(&app, &format!("{base}/productions/{pid}/resume"), json!({})).await;
     assert_eq!(resumed["production"]["stage"], "narration", "{resumed}");
     assert_eq!(resumed["open_task"], Value::Null);
-    assert!(resumed["resume"]["next_action"]
-        .as_str()
-        .unwrap()
-        .contains("narration"));
+    assert_eq!(resumed["resume"]["needs"][0]["item"], "recording");
+    assert_eq!(resumed["production"]["script_task_id"], tid);
     let list = json_call(&app, &format!("{base}/productions"), Value::Null).await;
     assert_eq!(list[0]["stage"], "narration");
     // 字幕字数非法、制作不存在

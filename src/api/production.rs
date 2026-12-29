@@ -129,12 +129,14 @@ pub(super) async fn create(
         (!title.is_empty()).then_some(title),
         "production",
         max_chars,
+        DEFAULT_CHARS,
+        Some("oral-video"),
     )
     .await
     .map_err(usage_error)?;
     Ok(Json(json!({
         "production_id": created["production_id"],
-        "script_task_id": created["script_task_id"],
+        "script_task_id": created["task_id"],
         "task_state": created["task_state"],
         "source_name": source_name,
     })))
@@ -156,29 +158,56 @@ pub(super) async fn resume(
     if !safe_id(&pid) {
         return Err(missing());
     }
-    let subtitle_chars = chars(input.subtitle_chars.unwrap_or(DEFAULT_CHARS))?;
+    let subtitle_chars = input.subtitle_chars.map(chars).transpose()?;
     let _guard = ws.lock()?;
     let person = ws.person(&id).await?;
-    let result =
-        app::production::resume(&ws.pool, &ws.root, &person.person_id, &pid, subtitle_chars)
-            .await
-            .map_err(usage_error)?;
-    let status = app::production::status(&ws.pool, &person.person_id, &pid)
+    let result = app::production::resume(
+        &ws.pool,
+        &ws.root,
+        &person.person_id,
+        &pid,
+        None,
+        subtitle_chars,
+    )
+    .await
+    .map_err(usage_error)?;
+    let status = app::production::status(&ws.pool, &ws.root, &person.person_id, &pid)
         .await
         .map_err(usage_error)?;
-    let p = &status["production"];
-    let open_task = match p["stage"].as_str() {
-        Some("script" | "storyboard") => p["storyboard_task_id"]
-            .as_str()
-            .or(p["script_task_id"].as_str()),
-        Some("render" | "review") => p["render_task_id"]
-            .as_str()
-            .or(p["storyboard_task_id"].as_str()),
-        _ => None,
-    };
+    let mut p = status["production"].clone();
+    for_workshop(&mut p);
+    let open_task = result["task_id"].as_str();
     Ok(Json(json!({
         "resume": result,
         "production": p,
         "open_task": open_task,
     })))
+}
+
+/// 保留制作页的配音入口。新版流水线将录音作为分镜的前置材料。
+pub(super) fn for_workshop(p: &mut Value) {
+    let Some(stages) = p["stages"].as_array() else {
+        return;
+    };
+    let Some(script) = stages.iter().find(|s| s["operation"] == "script.propose") else {
+        return;
+    };
+    let task = script["task_id"].clone();
+    let current = stages.iter().find(|s| s["state"] != "completed");
+    let stage = current.map(|s| {
+        if task.is_string()
+            && s["context_task_id"] == task
+            && s["needs"]
+                .as_array()
+                .is_some_and(|needs| needs.iter().any(|n| n["item"] == "recording"))
+        {
+            json!("narration")
+        } else {
+            s["stage_id"].clone()
+        }
+    });
+    p["script_task_id"] = task;
+    if let Some(stage) = stage {
+        p["stage"] = stage;
+    }
 }

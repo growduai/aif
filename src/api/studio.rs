@@ -334,7 +334,11 @@ pub(super) async fn import(
 
 pub(super) async fn productions(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
     ws.person(&id).await?;
-    Ok(Json(production::list(&ws.pool, &id).await?))
+    let mut list = production::list(&ws.pool, &ws.root, &id).await?;
+    if let Some(rows) = list.as_array_mut() {
+        rows.iter_mut().for_each(super::production::for_workshop);
+    }
+    Ok(Json(list))
 }
 pub(super) async fn tasks(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
     ws.person(&id).await?;
