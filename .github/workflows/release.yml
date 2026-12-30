@@ -65,6 +65,9 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
+        # 缓存在 aif 仓目录里：这个动作要在 crate 目录跑 cargo metadata，
+        # 工作区根目录没有 Cargo.toml，留在根目录会直接失败。
+        working-directory: repo/aif
         with:
           prefix-key: release-aif
 
@@ -89,8 +92,8 @@ jobs:
             local stage="aif-${VER}"
             rm -rf "${stage}" && mkdir -p "${stage}/docs"
             cp "$1" "${stage}/aif"
-            cp README.md "${stage}/"
-            cp docs/design.md "${stage}/docs/"
+            cp repo/aif/README.md "${stage}/"
+            cp repo/aif/docs/design.md "${stage}/docs/"
             {
               echo "package:   ${stage}-$2"
               echo "version:   ${VER} (tag ${TAG})"
@@ -108,9 +111,9 @@ jobs:
             fi
             rm -rf "${stage}"
           }
-          pkg "target/aarch64-apple-darwin/release/aif" "aarch64-macos" "aarch64-apple-darwin"
-          pkg "target/x86_64-apple-darwin/release/aif"  "x86_64-macos"  "x86_64-apple-darwin"
-          pkg "target/aif-universal2"                   "universal2-macos" "universal2 (aarch64 + x86_64)"
+          pkg "repo/aif/target/aarch64-apple-darwin/release/aif" "aarch64-macos" "aarch64-apple-darwin"
+          pkg "repo/aif/target/x86_64-apple-darwin/release/aif"  "x86_64-macos"  "x86_64-apple-darwin"
+          pkg "repo/aif/target/aif-universal2"                   "universal2-macos" "universal2 (aarch64 + x86_64)"
 
       - uses: actions/upload-artifact@v4
         with:
