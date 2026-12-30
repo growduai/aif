@@ -34,6 +34,8 @@ dependencies = [
 name = "aip"
 version = "0.2.0-alpha.2"
 dependencies = [
+ "aip-domain",
+ "aip-ports",
  "async-trait",
  "base64 0.22.1",
  "clap",
@@ -56,6 +58,23 @@ dependencies = [
  "tracing",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "aip-domain"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "aip-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
