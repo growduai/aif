@@ -293,7 +293,7 @@ function stage(s: unknown) { return stages[s as string] || s }
           <small>一篇 .md 或 .txt，可带最多 20 张图。生成的图文包和预览会作为产物出现，等待审核。</small>
       </form>
       <div class="list"><button v-for="t in tasks" :key="t.task_id as string" class="row task-row" :aria-current="openTask===t.task_id" @click="openTask = openTask===t.task_id ? '' : (t.task_id as string)"><small>{{ t.title }}</small>{{ state(t.state) }}{{ t.stop_reason ? ' · ' + t.stop_reason : '' }}<span class="spacer"></span><small>{{ (t.task_id as string).slice(-8) }}</small></button>
-        <p v-if="!tasks.length">暂无任务。在 CLI 中用 aip task create 开始。</p></div>
+        <p v-if="!tasks.length">暂无任务。可在此创建图文任务，或前往「工作」新建目标。</p></div>
       <TaskDetail v-if="openTask" :key="openTask" :person="id" :task="openTask" @busy="busy=$event" @close="openTask=''" @changed="reloadLists" @open="openTask = $event" />
     </section>
   </div>

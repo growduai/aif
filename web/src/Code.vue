@@ -1,0 +1,114 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { api, explain, type Model } from './api'
+import { ask } from './work'
+const props=defineProps<{person:string;models:Model[];reload:()=>Promise<void>}>()
+const emit=defineEmits<{busy:[boolean]}>()
+const busy=ref(false),error=ref(''),info=ref(''),project=ref(''),path=ref(''),content=ref(''),hash=ref('')
+const mode=ref('project'),model=ref(''),name=ref(''),objective=ref(''),query=ref('')
+const projects=ref<string[]>([]),files=ref<string[]>([]),diff=ref(''),snapshot=ref(''),report=ref('')
+const matches=ref<{path:string;line:number;text:string}[]>([])
+const url='people/'+props.person+'/code'
+const call=(action:string,params:object={})=>api<any>(url,{action,...params})
+async function run(fn:()=>Promise<void>){
+  if(busy.value)return
+  busy.value=true;emit('busy',true);error.value='';info.value=''
+  try{await fn()}catch(e){error.value=explain(e)}
+  finally{busy.value=false;emit('busy',false)}
+}
+function clear(){hash.value='';content.value='';diff.value='';info.value=''}
+async function list(target=''){
+  const rows=await call('list')
+  projects.value=rows.items.map((i:{name:string})=>i.name)
+  project.value=target||projects.value[0]||''
+  path.value='';clear();snapshot.value='';report.value='';files.value=[];matches.value=[]
+  if(!project.value)return
+  const entries=await call('list',{project:project.value})
+  files.value=entries.items.filter((i:{directory:boolean})=>!i.directory).map((i:{name:string})=>i.name)
+}
+onMounted(()=>run(()=>list()))
+async function read(file:string){
+  let start=1, text='',sha=''
+  do{
+    const chunk=await call('read',{project:project.value,path:file,start_line:start})
+    if(sha&&sha!==chunk.sha256)throw Error('文件已变化，请重新读取。')
+    sha=chunk.sha256;text+=chunk.content;start=chunk.next_line
+  }while(start)
+  clear();path.value=file;content.value=text;hash.value=sha
+}
+async function save(){
+  const params={project:project.value,path:path.value,content:content.value}
+  const result=await call('diff',params)
+  if(result.exists&&result.sha256!==hash.value)throw Error('请先读取最新文件，避免覆盖。')
+  diff.value=result.diff
+  if(!confirm('保存到当前人物的项目？'))return
+  const saved=await call('write',{...params,sha256:hash.value||undefined})
+  hash.value=saved.sha256;diff.value='';snapshot.value='';report.value=''
+  if(!files.value.includes(path.value))files.value.push(path.value)
+  info.value='已保存'
+}
+async function snap(){
+  snapshot.value='';report.value=''
+  const s=await call('snapshot',{project:project.value})
+  snapshot.value=s.snapshot;report.value=JSON.stringify(s.files,null,2)
+}
+async function test(){
+  if(!confirm('在隔离副本运行此快照中的 Python 代码和单元测试？仅运行你信任的代码。'))return
+  const result=await call('test',{project:project.value,confirm:snapshot.value})
+  report.value=(result.tests.ok?'通过':'失败')+'\n'+result.tests.diagnostic
+}
+async function generate(){
+  const edit=['repair','revise'].includes(mode.value)
+  if(!confirm(edit?'现有项目源码和必要的测试诊断将发送到所选模型。继续吗？':'将需求发送到所选模型，生成新项目。继续吗？'))return
+  const command=[mode.value,name.value,edit?project.value:'',mode.value==='repair'?'':objective.value].filter(Boolean).join(' ')
+  await ask(props.person,model.value,command)
+  await props.reload()
+  await list(name.value);name.value='';info.value='已生成新项目，请检查源码后再运行测试。'
+}
+</script>
+<template>
+<section class="pane code">
+  <div class="row wrap"><h2>编程工作区</h2><span class="spacer"></span><button :disabled="busy" @click="run(()=>list(project))">刷新</button></div>
+  <p v-if="busy" role="status">正在处理…</p>
+  <p v-if="error" role="alert">{{error}}</p><p v-if="info" role="status">{{info}}</p>
+  <fieldset :disabled="busy">
+    <label v-if="projects.length">当前项目<select :value="project" @change="run(()=>list(($event.target as HTMLSelectElement).value))"><option v-for="n in projects" :key="n">{{n}}</option></select></label>
+    <details><summary>使用模型生成或修订 Python 项目</summary>
+      <form @submit.prevent="run(generate)">
+        <select aria-label="编程方式" v-model="mode"><option value="project">多文件项目与测试</option><option value="code">单文件草稿</option><option v-if="project" value="revise">基于当前项目修订</option><option v-if="project" value="repair">根据失败诊断修复</option></select>
+        <select aria-label="编程模型" v-model="model" required><option value="">选择对话模型</option><option v-for="m in models" :key="m.id" :value="m.id">{{m.id}} · {{m.model}}</option></select>
+        <label>新项目名<input required pattern="[A-Za-z0-9_]+" maxlength="64" v-model.trim="name"></label>
+        <label v-if="mode!=='repair'">需求<textarea required rows="3" maxlength="3500" v-model.trim="objective"></textarea></label>
+        <button class="primary">生成新项目</button>
+      </form>
+    </details>
+    <details><summary>手动创建项目</summary>
+      <form @submit.prevent="run(async()=>{await call('write',{project:name,path:'main.py',content:''});await list(name);await read('main.py');name=''})">
+        <label>项目名称<input required pattern="[A-Za-z0-9_]+" maxlength="64" v-model.trim="name"></label><button :disabled="projects.includes(name)">创建空白 main.py</button>
+      </form>
+    </details>
+    <template v-if="project">
+      <form class="row" @submit.prevent="run(async()=>{matches=(await call('search',{project,query})).items;info='匹配 '+matches.length+' 条'})"><input aria-label="项目搜索" required v-model.trim="query" placeholder="查找代码"><button>搜索</button></form>
+      <button v-for="m in matches" :key="m.path+m.line" @click="run(()=>read(m.path))">{{m.path}} · {{m.line}} {{m.text}}</button>
+      <div class="row wrap"><button v-for="file in files" :key="file" :class="{primary:file===path}" @click="run(()=>read(file))">{{file}}</button></div>
+      <label>文件相对路径<input v-model="path" @input="clear" placeholder="例如 test_main.py"></label>
+      <div class="row wrap"><button :disabled="!path" @click="run(()=>read(path))">读取文件</button>
+        <button :disabled="!path" @click="run(async()=>diff=(await call('diff',{project,path,content})).diff||'无差异')">查看差异</button>
+        <button class="primary" :disabled="!path" @click="run(save)">保存文件</button>
+        <button :disabled="!path.endsWith('.py')" @click="run(async()=>{const r=await call('check',{project,path});info=r.syntax_ok?'语法检查通过':r.diagnostic})">检查已保存源码</button>
+      </div>
+      <textarea aria-label="源码" spellcheck="false" rows="12" v-model="content" @input="diff=''"></textarea>
+      <pre v-if="diff">{{diff}}</pre>
+      <h3>隔离测试</h3>
+      <small>只包含已保存的 Python 文件。请先查看快照，再确认执行。</small>
+      <div class="row wrap"><button @click="run(snap)">检查快照</button><button :disabled="!snapshot" @click="run(test)">确认并运行测试</button></div>
+      <small>{{snapshot}}</small><pre v-if="report">{{report}}</pre>
+    </template>
+  </fieldset>
+</section>
+</template>
+<style scoped>
+fieldset{border:none;padding:0;min-width:0}.wrap{flex-wrap:wrap}
+label,form,details,.row,select{display:block;margin:12px 0}.row{display:flex}summary{cursor:pointer}
+textarea,pre{font-family:monospace}pre,[role=status]{white-space:pre-wrap}.code{overflow-wrap:anywhere}
+</style>

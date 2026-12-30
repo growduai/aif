@@ -30,10 +30,12 @@ mod tasks;
 #[cfg(test)]
 mod tests;
 mod versions;
+mod work;
 
 static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
 
 struct Workspace {
+    workers: work::Workers,
     root: PathBuf,
     pool: SqlitePool,
 }
@@ -197,6 +199,12 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             post(files::asset).layer(upload_limit),
         )
         .route("/api/people/{id}/messages/{cid}", get(chat::messages))
+        .route(
+            "/api/people/{id}/work",
+            get(work::dashboard).post(work::dispatch),
+        )
+        .route("/api/people/{id}/work/{goal}", get(work::history))
+        .route("/api/people/{id}/code", post(work::code))
         .route("/api/people/{id}/chat", post(chat::turn))
         .route("/api/people/{id}/studio", get(studio::overview))
         .route(
@@ -267,7 +275,11 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             get(tasks::artifact),
         )
         .fallback(get(static_file))
-        .with_state(Arc::new(Workspace { root, pool }))
+        .with_state(Arc::new(Workspace {
+            root,
+            pool,
+            workers: Default::default(),
+        }))
         .layer(middleware::from_fn_with_state(host, local_only)))
 }
 
@@ -321,7 +333,7 @@ async fn home(State(ws): State<Shared>) -> Data {
     let mut people = vec![];
     for p in app::person::list(&ws.pool).await? {
         let completion = completion(&ws, &p).await?;
-        people.push(json!({"person_id":p.person_id,"display_name":p.display_name,"bio":p.bio,"current_branch":p.current_branch,"lifecycle_state":p.lifecycle_state,"completion":completion}));
+        people.push(json!({"person_id":p.person_id,"display_name":p.display_name,"bio":p.bio,"gender":p.gender,"age":p.age,"birth_month":p.birth_month,"current_branch":p.current_branch,"lifecycle_state":p.lifecycle_state,"completion":completion}));
     }
     Ok(Json(
         json!({"workspace":ws.root.file_name().unwrap_or_default().to_string_lossy(), "people":people,
@@ -371,6 +383,8 @@ struct NewPerson {
     name: String,
     #[serde(default)]
     bio: String,
+    #[serde(flatten)]
+    details: app::person::Details,
 }
 async fn create(State(ws): State<Shared>, Json(input): Json<NewPerson>) -> Data {
     let name = text(&input.name, 40)?;
@@ -378,7 +392,14 @@ async fn create(State(ws): State<Shared>, Json(input): Json<NewPerson>) -> Data 
         return Err(invalid("简介不超过 160 字。"));
     }
     let _guard = ws.lock()?;
-    let p = app::person::create(&ws.pool, &ws.root.join("people"), name, &input.bio).await?;
+    let p = app::person::create_with_details(
+        &ws.pool,
+        &ws.root.join("people"),
+        name,
+        &input.bio,
+        input.details,
+    )
+    .await?;
     Ok(Json(json!(p)))
 }
 
@@ -386,6 +407,8 @@ async fn create(State(ws): State<Shared>, Json(input): Json<NewPerson>) -> Data 
 struct Profile {
     name: String,
     bio: String,
+    #[serde(flatten)]
+    details: app::person::Details,
     state: String,
     base: Person,
 }
@@ -406,13 +429,14 @@ async fn update_profile(
     if input.bio.chars().count() > 160 || input.bio.contains('\0') {
         return Err(invalid("简介不超过 160 字。"));
     }
-    let updated = app::person::update(
+    let updated = app::person::update_with_details(
         &ws.pool,
         &ws.root.join("people"),
         &id,
         Some(text(&input.name, 40)?),
         Some(&input.bio),
         Some(&input.state),
+        input.details,
     )
     .await?;
     Ok(Json(json!(updated)))

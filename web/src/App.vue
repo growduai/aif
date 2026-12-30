@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PersonDetails from './PersonDetails.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ArrowUpRight, Box, ChevronLeft, CirclePlus, FolderOpen, MessageCircle, Plus, Puzzle, Search, SlidersHorizontal, Upload, X } from 'lucide-vue-next'
 import { api, date, explain, portrait, type Home, type Person } from './api'
@@ -16,6 +17,7 @@ const filter = ref('')
 const people = computed(() => home.value?.people.filter(p =>
   [p.display_name, p.bio, p.person_id].join(' ').toLowerCase().includes(filter.value.trim().toLowerCase())))
 const busy = ref(false), error = ref(''), modal = ref<HTMLDialogElement>(), mode = ref<keyof typeof titles | ''>('')
+const fields = ref({gender:'',birth_month:'',age:''})
 const name = ref(''), bio = ref(''), persona = ref(''), file = ref<File>()
 const provider = ref('ollama'), endpoint = ref(''), model = ref(''), key = ref('')
 const titles = { create: '新建数字人', import: '导入数字人', models: '对话模型' }
@@ -26,6 +28,7 @@ const examples = [
 ]
 function defaults() { endpoint.value = provider.value === 'ollama' ? 'http://127.0.0.1:11434' : ''; key.value = '' }
 function open(kind: keyof typeof titles, preset?: string[]) {
+  fields.value={gender:'',birth_month:'',age:''}
   name.value = preset?.[0] || ''; bio.value = preset?.[1] || ''; persona.value = ''; file.value = undefined
   provider.value = 'ollama'; defaults(); model.value = ''; error.value = ''
   mode.value = kind; modal.value?.showModal()
@@ -41,7 +44,7 @@ async function submit() {
     if (mode.value === 'models') {
       await api('models', { id: name.value, provider: provider.value, model: model.value, endpoint: endpoint.value, key: key.value })
     } else {
-      person = mode.value === 'import' ? await api<Person>('import', file.value!) : await api<Person>('people', { name: name.value, bio: bio.value })
+      person = mode.value === 'import' ? await api<Person>('import', file.value!) : await api<Person>('people', { name: name.value, bio: bio.value, ...fields.value })
     // 第一步就是人格：创建时写了就直接发布，之后在「人格」页继续打磨。
     if (mode.value === 'create' && persona.value.trim()) await api(`people/${person.person_id}/persona`, { content: persona.value.trim(), base: null })
     }
@@ -115,6 +118,7 @@ function sessions(id: string) { return home.value!.sessions.filter(c => c.person
       </div>
       <template v-if="mode==='create'">
         <label>名字<input autofocus required maxlength="40" v-model.trim="name" placeholder="怎么称呼这位数字人？"></label>
+        <PersonDetails v-model:gender="fields.gender" v-model:month="fields.birth_month" v-model:age="fields.age"/>
         <label>人格 · 第一步<textarea v-model="persona" maxlength="32000" rows="6" placeholder="用第一人称写：我是谁、对谁说话、怎么说、什么不做。例如：我是一位耐心的编辑，面向第一次写长文的作者，先问清读者和目标，再给具体建议。"></textarea></label>
         <label>简介 · 选填<textarea v-model="bio" maxlength="160" rows="2" placeholder="只用于列表里辨认，不进入对话。"></textarea></label>
         <small>数字人 = 人格 + 声音 + 图像 + 视频 + 能力。人格是身份，声音、图像、视频之后在「构成」页逐步添加，能力可以后期培养。</small>

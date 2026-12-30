@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import PersonDetails from './PersonDetails.vue'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { ArrowUp, Sprout, BookUser, Box, Clapperboard, Download, GitBranch, History, Images, MessageCircle, Plus, Upload, Blocks, Layers } from 'lucide-vue-next'
 import { api, date, explain, portrait, request, stream, type Detail, type Home, type Message, type Person } from './api'
 import Versions from './Versions.vue'
+import Work from './Work.vue'
+import Code from './Code.vue'
+import { Briefcase, SquareCode } from 'lucide-vue-next'
 import Growth from './Growth.vue'
 import Workshop from './Workshop.vue'
 import PersonCapabilities from './PersonCapabilities.vue'
@@ -12,7 +16,7 @@ import { render } from './render'
 const props = defineProps<{ home: Home; person: Person; reload: () => Promise<void> }>()
 const emit = defineEmits<{ busy: [value: boolean]; models: [] }>()
 const id = props.person.person_id, path = `people/${id}`
-const tabs = [['构成', Layers], ['对话', MessageCircle], ['人格', BookUser], ['成长', Sprout], ['素材', Images], ['制作', Clapperboard], ['能力', Blocks], ['版本', GitBranch]] as const
+const tabs = [['构成', Layers], ['对话', MessageCircle], ['工作', Briefcase], ['编程', SquareCode], ['人格', BookUser], ['成长', Sprout], ['素材', Images], ['制作', Clapperboard], ['能力', Blocks], ['版本', GitBranch]] as const
 const tab = ref('构成'), detail = ref<Detail>(), busy = ref(false), error = ref(''), notice = ref('')
 const sessions = computed(() => props.home.sessions.filter(s => s.person_id === id))
 const cid = ref(''), model = ref('mock'), draft = ref(''), persona = ref(''), note = ref('')
@@ -21,7 +25,14 @@ const editingBase = ref<string | null>(null)
 const modelKnown = computed(() => model.value === 'mock' || props.home.models.some(m => m.id === model.value))
 const kinds: Record<string,string> = { voice: '声音', image: '图片', video: '视频' }
 const image = computed(()=>portrait(props.person.display_name))
-const profile = ref({name:'',bio:'',state:'active'})
+const profession=ref(''),audience=ref(''),mission=ref('')
+function addRole(){
+  const block=['# 职业与工作目标','我是一名'+profession.value+'。','我的服务对象是'+audience.value+'。','我的工作目标是'+mission.value+'。'].join('\n')
+  const updated=persona.value.trim()+'\n\n'+block
+  if(updated.length>32000){error.value='人格内容过长，请先精简。';return}
+  persona.value=updated.trim(); profession.value='';audience.value='';mission.value=''
+}
+const profile = ref({name:'',bio:'',state:'active',gender:'',birth_month:'',age:''})
 const selected = ref(''), difference = ref('')
 function saveProfile() {
   run(async()=>{
@@ -60,7 +71,7 @@ async function refresh(reset = false) {
     editingBase.value = current.base
   }
   selected.value=''
-  profile.value={name:current.person.display_name,bio:current.person.bio,state:current.person.lifecycle_state}
+  profile.value={gender:current.person.gender??'',birth_month:current.person.birth_month??'',age:current.person.birth_month?'':String(current.person.age??''),name:current.person.display_name,bio:current.person.bio,state:current.person.lifecycle_state}
   detail.value = current
 }
 function scroll() { nextTick(() => { if (log.value) log.value.scrollTop = log.value.scrollHeight }) }
@@ -146,11 +157,12 @@ function download() {
 <template>
   <section class="studio">
     <div class="identity row"><img :src="image" alt=""><div><h1>{{ person.display_name }}</h1>
-      <small>{{ person.bio || '数字人' }} · {{ id.slice(-5) }}</small></div></div>
+      <small>{{ [person.bio || '数字人',person.gender,person.age!=null?person.age+' 岁':''].filter(Boolean).join(' · ') }} · {{ id.slice(-5) }}</small></div></div>
     <details v-if="detail">
       <summary>人物资料 · {{ detail.person.lifecycle_state==='active'?'使用中':detail.person.lifecycle_state==='paused'?'已停用':'已归档' }}</summary>
       <form class="pane" @submit.prevent="saveProfile">
         <label>名称<input v-model="profile.name" maxlength="40" required></label>
+        <PersonDetails v-model:gender="profile.gender" v-model:month="profile.birth_month" v-model:age="profile.age"/>
         <label>简介<input v-model="profile.bio" maxlength="160"></label>
         <label>状态<select v-model="profile.state"><option value="active">启用</option><option value="paused">停用</option><option value="archived">归档</option></select></label>
         <small>停用和归档保留数据，停止发起新对话和任务。选择启用可恢复。</small>
@@ -201,6 +213,15 @@ function download() {
       <div v-if="tab==='人格'" class="pane">
         <h2>人格设定</h2><p>用第一人称写「我是谁、对谁说话、怎么说、什么不做」。用第三人称介绍人物时，模型会把它当成资料而不是自己的身份。发布后的下一轮对话生效；换了身份建议新建对话，旧回答会留在上下文里。</p>
         <p v-if="!detail.snapshot_matches" role="status">当前人格与分支快照不同。<button class="plain" @click="tab='版本'">前往保存版本</button></p>
+        <details><summary>补充职业与工作目标</summary>
+          <form @submit.prevent="addRole">
+            <label>职业<input v-model.trim="profession" required placeholder="技术自媒体人"></label>
+            <label>服务对象<input v-model.trim="audience" required placeholder="数据库开发者"></label>
+            <label>长期目标<input v-model.trim="mission" required placeholder="通过可复现实验讲解源码"></label>
+            <button :disabled="busy||!profession||!audience||!mission">写入人格草稿</button>
+            <small>请检查下方草稿，发布人格后才会进入对话。</small>
+          </form>
+        </details>
         <textarea v-model="persona" aria-label="人格设定" rows="14" maxlength="32000" placeholder="例如：我是一位耐心的编辑，面向第一次写长文的作者。我先问清读者和目标，再给具体的修改建议。&#10;&#10;# Identity&#10;…&#10;&#10;# Tone&#10;…&#10;&#10;# Stance&#10;…"></textarea>
         <div class="row"><small>{{ detail.base ? '当前版本 · ' + detail.base.slice(-8) : '尚未发布' }}</small>
           <button v-if="!detail.persona" class="plain" :disabled="busy" @click="fillTemplate">填入模板</button><span class="spacer"></span>
@@ -221,6 +242,8 @@ function download() {
         <button :disabled="busy" @click="upload?.click()"><Upload/> 添加素材</button>
         <div class="list"><div v-for="a in detail.assets" :key="a.id" class="row"><small>{{ kinds[a.kind] || a.kind }}</small>{{ a.name || a.id }}<span class="spacer"></span><small>{{ date(a.date) }}</small></div></div>
       </div>
+      <Work v-if="tab==='工作'" :key="id" :person="id" :models="home.models" :reload="reload" @capabilities="tab='能力'" @busy="busy=$event"/>
+      <Code v-if="tab==='编程'" :key="id" :person="id" :models="home.models" :reload="reload" @busy="busy=$event"/>
       <Growth v-if="tab==='成长'" :key="id" :person="id" @busy="busy=$event" />
       <Workshop v-if="tab==='制作'" :person="person" :detail="detail" :reload="reload" @busy="busy = $event" />
       <Overview v-if="tab==='构成'" :person="person" :detail="detail" :reload="reload" @go="tab=$event" @busy="busy=$event" />

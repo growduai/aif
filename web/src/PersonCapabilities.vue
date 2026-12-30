@@ -54,6 +54,9 @@ function toggle(c: PersonCapability) {
             <label class="switch"><input type="checkbox" :checked="c.loaded" :disabled="busy || (!c.loaded && (!!c.issues.length || !c.enabled))" @change="toggle(c)"> {{ c.loaded ? '已加载' : '未加载' }}</label>
           </div>
           <div v-if="openId === c.id" class="detail">
+            <p>操作 {{c.operations.join('、') || '未声明'}}</p>
+            <p>权限 {{c.permissions.map(p=>p+(c.granted.includes(p)?'（已授权）':'（待授权）')).join('、') || '未声明'}}</p>
+            <p>{{c.ready&&c.loaded?'当前人物可用':'请检查安装、授权、启用与加载状态'}}</p>
             <div v-if="c.details" class="markdown" v-html="render(c.details)"></div>
             <p v-else class="hint">这个能力没有提供详细说明。操作与权限说明见顶部「能力管理」。</p>
           </div>

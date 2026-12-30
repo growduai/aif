@@ -1075,3 +1075,117 @@ async fn profile_history_and_stale_restore() {
     assert_eq!(detail["snapshot_matches"], false);
     assert_eq!(detail["history"].as_array().unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn profile_age_can_be_fixed_derived_or_cleared() {
+    let (_root, app) = setup().await;
+    let mut p = json_call(
+        &app,
+        "/api/people",
+        json!({"name":"小夏","gender":"女","age":"27"}),
+    )
+    .await;
+    assert_eq!(p["age"], 27);
+    let url = format!("/api/people/{}/profile", p["person_id"].as_str().unwrap());
+    for month in ["2000-05", ""] {
+        p = json_call(
+            &app,
+            &url,
+            json!({"base":p,"name":"小夏","state":"active","bio":"","birth_month":month,"age":""}),
+        )
+        .await;
+        assert_eq!(p["gender"], "女");
+        assert_eq!(p["age"].is_number(), !month.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn goal_controls_check_person_revision_and_schedule() {
+    let (_root, app) = setup().await;
+    let a = person(&app).await;
+    let b = person(&app).await;
+    let url = format!("{a}/work");
+    let g=json_call(&app,&url,json!({"action":"create","source":"one two","spec":{"objective":"核对字数","targets":[{"kind":"document","operation":"text.word_count"}]}})).await;
+    let id = g["id"].as_str().unwrap();
+    let cmd = |action: &str, revision: i64| json!({"action":action,"revision":revision,"goal":id});
+    assert_eq!(
+        json_call(&app, &url, Value::Null).await["agenda"][0]["goal"],
+        id
+    );
+    assert_eq!(
+        json_call(&app, &format!("{b}/work"), Value::Null).await["jobs"],
+        json!([])
+    );
+    call(
+        &app,
+        &format!("{b}/work/{id}"),
+        None,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    call(
+        &app,
+        &format!("{b}/work"),
+        Some(cmd("cancel", 1).to_string().into_bytes()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(
+        json_call(&app, &url, cmd("pause", 1)).await["status"],
+        "paused"
+    );
+    call(
+        &app,
+        &url,
+        Some(cmd("run", 1).to_string().into_bytes()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    json_call(&app, &url, cmd("resume", 2)).await;
+    json_call(
+        &app,
+        &url,
+        json!({"action":"schedule","revision":3,"goal":id,"interval":30,"runs":2}),
+    )
+    .await;
+    let history = json_call(&app, &format!("{url}/{id}"), Value::Null).await;
+    assert_eq!(history[3]["event"], "scheduled");
+    assert_eq!(
+        json_call(&app, &url, cmd("cancel", 4)).await["status"],
+        "cancelled"
+    );
+    for action in ["start", "stop"] {
+        let r = json_call(&app, &url, json!({"action":action})).await;
+        assert_eq!(r["running"], action == "start");
+    }
+}
+
+#[tokio::test]
+async fn code_snapshot_and_project_isolation() {
+    let (_root, app) = setup().await;
+    let url = format!("{}/code", person(&app).await);
+    let file =
+        |action: &str| json!({"action":action,"project":"demo","path":"main.py","content":"x=1"});
+    let saved = json_call(&app, &url, file("write")).await;
+    assert_eq!(json_call(&app, &url, file("read")).await["content"], "x=1");
+    let snapshot = json_call(&app, &url, file("snapshot")).await;
+    assert_eq!(snapshot["files"]["main.py"], saved["sha256"]);
+    let mut change = file("write");
+    change["sha256"] = saved["sha256"].clone();
+    change["content"] = json!("x=2");
+    json_call(&app, &url, change).await;
+    let mut test = file("test");
+    test["confirm"] = snapshot["snapshot"].clone();
+    call(
+        &app,
+        &url,
+        Some(test.to_string().into_bytes()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let other = format!("{}/code", person(&app).await);
+    assert_eq!(
+        json_call(&app, &other, json!({"action":"list"})).await["items"],
+        json!([])
+    );
+}
