@@ -34,8 +34,21 @@ dependencies = [
 name = "aip"
 version = "0.2.0-alpha.2"
 dependencies = [
+ "aip-application",
+ "aip-cli",
+ "tokio",
+]
+
+[[package]]
+name = "aip-application"
+version = "0.2.0-alpha.2"
+dependencies = [
+ "aip-autonomy",
+ "aip-builtins",
+ "aip-capability",
  "aip-domain",
  "aip-ports",
+ "aip-runtime",
  "async-trait",
  "base64 0.22.1",
  "clap",
@@ -61,6 +74,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "aip-autonomy"
+version = "0.1.0"
+dependencies = [
+ "aip-domain",
+]
+
+[[package]]
+name = "aip-builtins"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "aip-capability"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "aip-cli"
+version = "0.2.0-alpha.2"
+dependencies = [
+ "aip-application",
+ "clap",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tempfile",
+ "time",
+ "tokio",
+ "toml",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "aip-domain"
 version = "0.1.0"
 dependencies = [
@@ -75,6 +129,15 @@ dependencies = [
  "async-trait",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "aip-runtime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
