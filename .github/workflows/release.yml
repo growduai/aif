@@ -1,0 +1,154 @@
+# AIF 发布制品工作流：tag 推送（v*）或手动触发（回填已有 tag）时构建 macOS 二进制并挂到 GitHub Release。
+#
+# 口径：
+# - 只发 macOS（AIP 的单写者锁在非 unix 上不成立，Linux 与 Windows 的 AIF 都不算可用，
+#   发出去等于伪称可用；AIF 目前随 mrep 的原生包只随 macOS/Windows 分发）。
+# - 制品关联源码版本（checkout 锁定 tag + BUILD-INFO.txt 记录 commit/rustc）与依赖清单
+#   （--locked 用提交内 Cargo.lock）。
+# - 每个制品一份 .sha256，汇总为 aif-<ver>-checksums-sha256.txt（sha256sum -c 可验）。
+# - 带 - 的版本号（alpha/beta）发布为 Pre-release，不动 Latest。
+#
+# 合并门仍是 CI（见 ci.yml）与本地 ./ci.sh；本工作流只做制品，不做 PR 门。
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已存在的 tag（回填场景，如 v0.2.0-alpha.2）
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          path: repo/aif
+          persist-credentials: false
+
+      # aif 依赖 ../aip，两个仓摆成兄弟目录，路径依赖才成立。用同名 tag 取 AIP，
+      # 保证 AIF 与 AIP 是同一版的组合。
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/aip
+          ref: ${{ inputs.tag || github.ref_name }}
+          path: repo/aip
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 构建前端（build.rs 需要 web/dist，Vue 资源随程序分发）
+        working-directory: repo/aif
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: release-aif
+
+      - name: 构建（aarch64 / x86_64 / universal2）
+        working-directory: repo/aif
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create \
+            "target/aarch64-apple-darwin/release/aif" \
+            "target/x86_64-apple-darwin/release/aif" \
+            -output "target/aif-universal2"
+
+      - name: 打包 + 校验和
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VER="${TAG#v}"
+          COMMIT=$(git -C repo/aif rev-parse HEAD)
+          pkg() { # $1=二进制路径 $2=制品短名 $3=target 描述
+            local stage="aif-${VER}"
+            rm -rf "${stage}" && mkdir -p "${stage}/docs"
+            cp "$1" "${stage}/aif"
+            cp README.md "${stage}/"
+            cp docs/design.md "${stage}/docs/"
+            {
+              echo "package:   ${stage}-$2"
+              echo "version:   ${VER} (tag ${TAG})"
+              echo "commit:    ${COMMIT}"
+              echo "target:    $3"
+              echo "rustc:     $(rustc -vV | sed -n 's/^release: *//p')"
+              echo "built_at:  $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+              echo "verify:    sha256sum -c aif-${VER}-checksums-sha256.txt"
+            } > "${stage}/BUILD-INFO.txt"
+            tar czf "aif-${VER}-$2.tar.gz" "${stage}"
+            if command -v sha256sum >/dev/null; then
+              sha256sum "aif-${VER}-$2.tar.gz" > "aif-${VER}-$2.tar.gz.sha256"
+            else
+              shasum -a 256 "aif-${VER}-$2.tar.gz" > "aif-${VER}-$2.tar.gz.sha256"
+            fi
+            rm -rf "${stage}"
+          }
+          pkg "target/aarch64-apple-darwin/release/aif" "aarch64-macos" "aarch64-apple-darwin"
+          pkg "target/x86_64-apple-darwin/release/aif"  "x86_64-macos"  "x86_64-apple-darwin"
+          pkg "target/aif-universal2"                   "universal2-macos" "universal2 (aarch64 + x86_64)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artifacts-aif
+          path: |
+            *.tar.gz
+            *.tar.gz.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 汇总校验和
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VER="${TAG#v}"
+          {
+            echo "# aif ${VER} — 发布制品 SHA256"
+            echo "# 校验：sha256sum -c aif-${VER}-checksums-sha256.txt"
+          } > "aif-${VER}-checksums-sha256.txt"
+          cat dist/*.sha256 >> "aif-${VER}-checksums-sha256.txt"
+          rm dist/*.sha256
+          cat "aif-${VER}-checksums-sha256.txt"
+
+      # 已存在的 Release（如回填）追加资产；不存在则创建。带 - 的版本是预发布。
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}
+          files: |
+            dist/*.tar.gz
+            *.txt
+          fail_on_unmatched_files: true
