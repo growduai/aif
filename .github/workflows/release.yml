@@ -1,8 +1,8 @@
 # AIF 发布制品工作流：tag 推送（v*）或手动触发（回填已有 tag）时构建 macOS 二进制并挂到 GitHub Release。
 #
 # 口径：
-# - 只发 macOS（AIP 的单写者锁在非 unix 上不成立，Linux 与 Windows 的 AIF 都不算可用，
-#   发出去等于伪称可用；AIF 目前随 mrep 的原生包只随 macOS/Windows 分发）。
+# - 只发 macOS：AIP 的单写者锁已用 LockFileEx 接入，Windows 上也可用，但 AIF 自身的
+#   发布工作流只覆盖 macOS；Windows 的 AIF 随 mrep 的原生包分发。
 # - 制品关联源码版本（checkout 锁定 tag + BUILD-INFO.txt 记录 commit/rustc）与依赖清单
 #   （--locked 用提交内 Cargo.lock）。
 # - 每个制品一份 .sha256，汇总为 aif-<ver>-checksums-sha256.txt（sha256sum -c 可验）。
