@@ -1,36 +1,42 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Play, X } from 'lucide-vue-next'
-import { explain, request, type Capability, type TrialResult } from './api'
+import { explain, request, type Capability, type Operation, type TrialResult } from './api'
 
 const props = defineProps<{ capability: string; caps: Capability[] }>()
 const emit = defineEmits<{ close: [] }>()
 const cap = computed(() => props.caps.find(c => c.id === props.capability))
 const operation = ref(''), body = ref('{}'), confirm = ref(false), busy = ref(false), error = ref('')
 const result = ref<TrialResult>()
-const needsConfirm = computed(() => cap.value?.id === 'aiu' && operation.value === 'publish.submit')
-const needsAccount = computed(() => ['aiu'].includes(cap.value?.id || '') && (operation.value || '').startsWith('publish.'))
-watch(() => props.capability, () => {
+const specs = ref<(Operation & {account:boolean})[]>([])
+const spec = computed(() => specs.value.find(s => s.capability === props.capability && s.operation === operation.value))
+const needsConfirm = computed(() => spec.value?.external === 'publish')
+const needsAccount = computed(() => spec.value?.account)
+const platform = ref(''), account = ref('')
+watch(() => props.capability, async () => {
   result.value = undefined; error.value = ''; confirm.value = false
   operation.value = cap.value?.operations[0] || ''
-  body.value = JSON.stringify(template(operation.value), null, 2)
+  try { specs.value = await (await request('operations')).json() }
+  catch(e) { error.value = explain(e) }
 }, { immediate: true })
-watch(operation, op => { body.value = JSON.stringify(template(op), null, 2); result.value = undefined })
-function template(op: string) {
-  const request: Record<string, unknown> = { operation: op }
-  const hasInput = op !== 'publish.status'
-  if (hasInput) request.inputs = [{ path: 'in/sample.md', sha256: '$sample' }]
-  const o: Record<string, unknown> = {}
-  if (needsAccount.value) { o.platform = 'wechat'; o.account = 'main' }
-  if (op === 'publish.submit') { o.intent_id = ''; o.idempotency_key = '' }
-  if (op === 'publish.status') o.media_id = ''
-  request.options = o
-  return request
-}
+watch([operation,spec], () => {
+  result.value = undefined
+  platform.value = spec.value?.platforms[0] || ''
+  account.value = ''
+  const inputs = (spec.value?.input_kinds ?? ['document']).filter(k => !k.startsWith('*')).map(kind => ({kind,path:'in/sample.md',sha256:'$sample'}))
+  body.value = JSON.stringify({operation:operation.value,inputs,options:{}},null,2)
+}, {immediate:true})
 async function run() {
   if (busy.value) return
-  let payload: object
-  try { payload = JSON.parse(body.value) } catch { error.value = '请求必须是合法 JSON。'; return }
+  if (needsConfirm.value) return
+  let payload: { operation:string; options?:Record<string,unknown> }
+  try {
+    payload = JSON.parse(body.value)
+    payload.operation = operation.value
+    payload.options ??= {}
+    if (platform.value) payload.options.platform = platform.value
+    if (needsAccount.value) payload.options.account = account.value
+  } catch { error.value = '请求必须是合法 JSON。'; return }
   busy.value = true; error.value = ''; result.value = undefined
   try {
     result.value = await (await request('capabilities/try', { capability: props.capability, request: payload, confirm: confirm.value })).json() as TrialResult
@@ -48,10 +54,12 @@ function download(path: string) {
 <template>
   <section class="try" aria-label="试运行">
     <div class="row"><h4><Play/> 试运行 {{ cap?.name || cap?.id }}</h4><span class="spacer"></span><button class="plain" @click="emit('close')"><X/> 收起</button></div>
-    <p class="hint">按协议调用一次：服务端在 <code>staging/trials/</code> 下建任务目录并准备示例输入 <code>in/sample.md</code>（请求里用 <code>"sha256": "$sample"</code> 引用它）。产物可以下载；会写平台的能力需要勾选确认，且同样要求意图 ID 与幂等键。</p>
+    <p class="hint">按协议调用一次：服务端在 <code>staging/trials/</code> 下建任务目录并准备示例输入 <code>in/sample.md</code>（请求里用 <code>"sha256": "$sample"</code> 引用它）。产物可以下载；外部提交须从任务入口确认。</p>
     <form class="row wrap" @submit.prevent="run">
       <select aria-label="操作" v-model="operation"><option v-for="o in cap?.operations" :key="o" :value="o">{{ o }}</option></select>
-      <label v-if="needsConfirm" class="confirm"><input type="checkbox" v-model="confirm"> 我知道这会向平台创建草稿（不群发）</label>
+      <select v-if="spec?.platforms.length" aria-label="平台" v-model="platform"><option v-for="name in spec.platforms" :key="name">{{ name }}</option></select>
+      <input v-if="needsAccount" aria-label="账号引用" v-model.trim="account" placeholder="已登记的账号引用" required>
+      <small v-if="needsConfirm">请在任务中审核并确认外部提交。</small>
       <span class="spacer"></span>
       <button class="primary" :disabled="busy || (needsConfirm && !confirm)">{{ busy ? '运行中…' : '运行' }}</button>
     </form>
