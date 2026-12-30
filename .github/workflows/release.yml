@@ -64,12 +64,9 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
-      - uses: Swatinem/rust-cache@v2
-        # 缓存在 aif 仓目录里：这个动作要在 crate 目录跑 cargo metadata，
-        # 工作区根目录没有 Cargo.toml，留在根目录会直接失败。
-        working-directory: repo/aif
-        with:
-          prefix-key: release-aif
+      # 这里不用 rust-cache：该动作要在 crate 目录跑 cargo metadata，
+      # 而 actions 不支持给 uses 步骤设 working-directory，工作区根目录没有 Cargo.toml。
+      # 从零构建约五分钟，缓存收益抵不上这个坑。
 
       - name: 构建（aarch64 / x86_64 / universal2）
         working-directory: repo/aif
