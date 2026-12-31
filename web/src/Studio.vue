@@ -7,6 +7,7 @@ import { api, date, explain, portrait, request, stream, type Detail, type Home, 
 import Versions from './Versions.vue'
 import { reactive } from 'vue'
 import { assignmentDraft,hasAssignment } from './work'
+import ThreadTask from './TaskDetail.vue'
 import ConversationWork from './ConversationWork.vue'
 import WorkDesk from './WorkDesk.vue'
 import Work from './Work.vue'
@@ -65,6 +66,18 @@ function resize(){drawer.value?.close();mobile.value=narrow.matches}
 onMounted(()=>narrow.addEventListener('change',resize))
 onBeforeUnmount(()=>narrow.removeEventListener('change',resize))
 const learningPanel=ref<'documents'|'memories'|'growth'>('documents')
+const threadDialog=ref<HTMLDialogElement>(),threadTask=ref(''),traceVersion=ref(0)
+function openThread(page:string,key:string){
+  if(page!=='记录'){openCard(page,key);return}
+  threadTask.value=key
+  threadDialog.value?.showModal()
+}
+function closeThread(){
+  threadTask.value=''
+  traceVersion.value++
+  void props.reload().catch(e=>error.value=explain(e))
+}
+function threadBusy(value:boolean){busy.value=value;emit('busy',value)}
 const deskTask=ref(''),goalId=ref(''),returnTitle=ref('')
 function improve(page:string,id:string,title:string){
   deskTask.value=id
@@ -394,7 +407,7 @@ function download() {
               </div>
               <div v-else>{{ msg.content }}</div>
             </div>
-            <ConversationWork v-if="cid && tab==='工作台' && !busy" :key="cid" :person="id" :cid="cid" :messages="messages" @go="openCard" @loaded="scroll()"/>
+            <ConversationWork v-if="cid && tab==='工作台' && !busy" :key="cid+traceVersion" :person="id" :cid="cid" :messages="messages" @go="openThread" @loaded="scroll()"/>
           </div>
           <div class="jump" v-if="!follow && messages.length">
             <button @click="scroll(true)"><ArrowDown/>回到最新</button>
@@ -412,6 +425,12 @@ function download() {
           </div>
           <small class="hint">{{ model==='mock' ? '离线回声仅重复输入，不生成智能回复。' : '对话与上下文将发送至所选模型服务。' }}{{ cid ? ' 切换模型请新建对话。' : '' }}</small>
         </div>
+        <dialog class="project-results thread-detail" ref="threadDialog" aria-label="对话任务详情" @close="closeThread" @cancel="busy && $event.preventDefault()">
+          <ThreadTask v-if="threadTask" :key="threadTask" :person="id" :task="threadTask"
+            @busy="threadBusy" @open="threadTask=$event" @changed="traceVersion++"
+            @close="threadDialog?.close()" @conversation="threadDialog?.close()"
+            @improve="(page,key,title)=>{threadDialog?.close();improve(page,key,title)}"/>
+        </dialog>
         <dialog class="project-results" ref="projects" @close="showFiles=false" @cancel="busy && $event.preventDefault()">
           <button class="plain" :disabled="busy" @click="projects?.close()"><X/>返回</button>
           <Code v-if="showFiles" :person="id" :models="home.models" :reload="reload" @busy="busy=$event"/>

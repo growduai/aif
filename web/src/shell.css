@@ -98,3 +98,4 @@ dialog.project-results{width:min(950px,94vw)}
 .jump button:active:not(:disabled){transform:translateX(-50%)}
 .reply-links .copy-reply{background:none;border:0;color:var(--muted);gap:5px}
 .copy-reply svg{width:14px;height:14px}
+.thread-detail[open]{width:min(920px,94vw);max-height:88dvh;overflow:auto;padding:clamp(12px,3vw,28px);overscroll-behavior:contain}.thread-detail iframe{max-width:100%}
