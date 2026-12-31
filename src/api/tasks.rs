@@ -306,7 +306,7 @@ pub(super) async fn pause(
     State(ws): State<Shared>,
     Path((id, tid)): Path<(String, String)>,
 ) -> Data {
-    let _guard = ws.lock()?;
+    let _guard = app::runtime_lock::shared(&ws.root)?;
     owned(&ws, &id, &tid).await?;
     app::task::pause(&ws.pool, target(&tid)?)
         .await
@@ -317,7 +317,7 @@ pub(super) async fn cancel(
     State(ws): State<Shared>,
     Path((id, tid)): Path<(String, String)>,
 ) -> Data {
-    let _guard = ws.lock()?;
+    let _guard = app::runtime_lock::shared(&ws.root)?;
     owned(&ws, &id, &tid).await?;
     app::task::cancel(&ws.pool, target(&tid)?)
         .await
@@ -686,28 +686,50 @@ pub(super) async fn resolve(
 }
 
 /// 继续已暂停的任务（与 CLI `aip task resume` 相同用例）。
+#[derive(Deserialize)]
+pub(super) struct RunOptions {
+    #[serde(default)]
+    background: bool,
+}
+
 pub(super) async fn resume(
     State(ws): State<Shared>,
     Path((id, tid)): Path<(String, String)>,
+    axum::extract::Query(options): axum::extract::Query<RunOptions>,
 ) -> Data {
-    let _guard = ws.lock()?;
+    let maintenance = app::runtime_lock::shared(&ws.root)?;
     owned(&ws, &id, &tid).await?;
     target(&tid)?;
-    // Dropping the HTTP future detaches the runner. AIP owns step recovery and the task lease.
-    tokio::spawn(async move {
-        let _writer = _guard;
-        app::task::run(&ws.pool, &ws.root, &tid)
-            .await
-            .map_err(usage_error)?;
-        Ok(Json(detail_inner(&ws, &id, &tid).await?))
-    })
-    .await
-    .map_err(|_| {
-        Error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "任务进程异常，请重新查看状态。".into(),
-        )
-    })?
+    let person = app::runtime_lock::reserve(&ws.root, &id)?;
+    let worker = ws.clone();
+    let task = tid.clone();
+    let mut runner = tokio::spawn(async move {
+        let _guards = (maintenance, person);
+        app::task::run(&worker.pool, &worker.root, &task).await
+    });
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_millis(750), &mut runner).await {
+            Ok(result) => {
+                result
+                    .map_err(|_| {
+                        Error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "任务进程异常，请重新查看状态。".into(),
+                        )
+                    })?
+                    .map_err(usage_error)?;
+                break;
+            }
+            Err(_)
+                if options.background
+                    && app::task::show(&ws.pool, &tid).await?.state == "Running" =>
+            {
+                break
+            }
+            Err(_) => continue,
+        }
+    }
+    Ok(Json(detail_inner(&ws, &id, &tid).await?))
 }
 
 #[derive(Deserialize)]

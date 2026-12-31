@@ -36,13 +36,32 @@ async function run(fn: () => Promise<void>, done?: string) {
   error.value = ''; notice.value=''; busy.value = true; emit('busy', true)
   try { await fn(); if (done) notice.value = done; emit('changed') } catch(e) { error.value = explain(e) } finally { busy.value = false; emit('busy', false) }
 }
+let watching=false,closed=false
+const poll=window.setInterval(async()=>{
+  if(closed||watching||busy.value||document.hidden||state.value!=='Running')return
+  watching=true
+  const previous=data.value
+  try{
+    const next=await api<TaskDetail>(`people/${props.person}/tasks/${props.task}`)
+    if(closed||busy.value||data.value!==previous)return
+    data.value=next
+    if(next.task.state!=='Running'){
+      body.value=next.review?.body||''
+      notice.value='当前状态 · '+stateLabel(next.display_state)
+      if(previews.value.length)void preview(previews.value[0].a)
+      emit('changed')
+    }
+  }catch(e){if(!closed)error.value=explain(e)}
+  finally{watching=false}
+},3000)
+onBeforeUnmount(()=>{closed=true;window.clearInterval(poll)})
 function startTask(){
   if (confirm('确认执行此任务？请先核对操作和输入。外部扩展将以本机用户权限运行，仅执行可信扩展。')) apply('resume',{},'已提交执行，请核对任务状态与产物。')
 }
 async function apply(path: string, payload: object, done: string) {
   const review=data.value?.review
   if(review && ['return','revise'].includes(path))payload={...payload,revision:review.revision,sha256:review.sha256}
-  await run(async () => { data.value = await api<TaskDetail>(`people/${props.person}/tasks/${props.task}/${path}`, payload)
+  await run(async () => { data.value = await api<TaskDetail>(`people/${props.person}/tasks/${props.task}/${path}${path==='resume'?'?background=true':''}`, payload)
     if(path==='revise'||path==='return'){body.value=data.value.review?.body||'';note.value=''}
     if(path==='resume' && previews.value.length)void preview(previews.value[0].a)
     notice.value = path==='resume' && data.value.task.state==='ReviewRequired'?'执行完成，请核对下方成果并决定通过或退回。':path==='accept' && data.value.task.state==='Completed'?'已通过审核，任务已完成。':done; mode.value = '' })
@@ -226,6 +245,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
     <details v-if="preserved" open><summary>上次未提交的文字 · 仅供对照</summary><textarea readonly aria-label="上次未提交的文字" rows="4" :value="preserved"></textarea></details>
     <p role="status" v-if="notice">{{ notice }}</p>
     <template v-if="data">
+      <p v-if="state==='Running'" role="status">正在后台执行，可关闭此页。暂停或取消会阻止后续步骤，已发出的请求仍可能完成。</p>
       <p v-if="data.task.stop_reason && ['Paused', 'NeedsHuman', 'Failed'].includes(state)" class="stop">停止原因：{{ data.task.stop_reason }}</p>
       <TaskBrief v-if="data.task.goal && state==='Planned'" :goal="data.task.goal" planned/>
       <details v-else-if="data.task.goal"><summary>查看原始任务要求</summary><small>任务编号 {{data.task.task_id}}</small><TaskBrief :goal="data.task.goal" :planned="false"/></details>

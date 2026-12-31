@@ -196,7 +196,14 @@ pub(super) async fn turn(
     Path(id): Path<String>,
     Json(input): Json<Input>,
 ) -> Result<Response> {
-    let guard = ws.lock()?;
+    let shared = app::runtime_lock::shared(&ws.root)?;
+    // Goal commands acquire their own person lease inside cognition.
+    let lease = if input.message.trim().starts_with("/work ") {
+        None
+    } else {
+        Some(app::runtime_lock::reserve(&ws.root, &id)?)
+    };
+    let guard = (shared, lease);
     ws.person(&id).await?;
     let message = text(&input.message, 16000)?.to_owned();
     let existing = match input.conversation {

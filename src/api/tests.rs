@@ -1521,3 +1521,53 @@ fn narration_rejects_audio_and_unconfirmed_overrides() {
     }
     assert!(serde_json::from_value::<tasks::Narrate>(json!({"sha256":"old"})).is_err());
 }
+
+#[tokio::test]
+async fn task_controls_remain_available_during_person_lease() {
+    let (root, app) = setup().await;
+    let a = person(&app).await;
+    let b = person(&app).await;
+    let pool = aip::app::open_workspace(root.path()).await.unwrap();
+    let steps = [app::task::StepSpec {
+        kind: "review".into(),
+        name: None,
+        content: None,
+    }];
+    let pid = a.rsplit('/').next().unwrap();
+    let tid = app::task::create(&pool, pid, "测试", "审核", &steps)
+        .await
+        .unwrap();
+    let other = app::task::create(&pool, b.rsplit('/').next().unwrap(), "测试", "审核", &steps)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET state='Running' WHERE task_id=?")
+        .bind(&tid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let _maintenance = app::runtime_lock::shared(root.path()).unwrap();
+    let _person = app::runtime_lock::reserve(root.path(), pid).unwrap();
+    let path = format!("{a}/tasks/{tid}");
+    call(
+        &app,
+        &format!("{path}/resume"),
+        Some(b"{}".to_vec()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        json_call(
+            &app,
+            &format!("{b}/tasks/{other}/resume?background=true"),
+            json!({})
+        )
+        .await["task"]["state"],
+        "ReviewRequired"
+    );
+    for (operation, status) in [("pause", "Paused"), ("cancel", "Cancelled")] {
+        assert_eq!(
+            json_call(&app, &format!("{path}/{operation}"), json!({})).await["task"]["state"],
+            status
+        );
+    }
+}
