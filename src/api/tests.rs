@@ -1422,6 +1422,7 @@ async fn aie_flow() {
     );
     let preview = json_call(&app, &format!("{uri}/resume"), json!({})).await;
     assert_eq!(preview["task"]["state"], "ReviewRequired", "{preview}");
+    assert_eq!(preview["verified"], true);
     assert_eq!(preview["review"]["body"], doc);
     assert!(preview["speech"]["error"].is_string());
     call(

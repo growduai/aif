@@ -207,6 +207,8 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
     <template v-if="data">
       <p v-if="data.task.stop_reason && ['Paused', 'NeedsHuman', 'Failed'].includes(state)" class="stop">停止原因：{{ data.task.stop_reason }}</p>
       <p v-if="data.task.goal" class="goal">{{ data.task.goal }}</p>
+      <p role="alert" v-if="data.verified===false">交付记录或文件校验失败，请先检查原始产物。已暂停审核和配音。</p>
+      <small v-else-if="data.verified && data.artifacts.length">已复核登记的交付证据 · 内容质量仍需审核</small>
       <template v-if="data.artifacts.length">
         <div v-if="previews.length" class="delivery" ref="viewer">
           <div class="row preview-bar">

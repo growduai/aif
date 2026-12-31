@@ -83,8 +83,15 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
     if !matches!(state, "Completed" | "Cancelled" | "Failed") {
         actions.push("cancel");
     }
+    let mut verified = None;
+    if matches!(state, "Completed" | "ReviewRequired") {
+        verified = Some(app::task::check_delivery(&ws.pool, id, tid).await.is_ok());
+        if verified == Some(false) {
+            actions.retain(|a| *a != "accept");
+        }
+    }
     let mut speech = Value::Null;
-    if let Some(snapshot) = &review {
+    if let Some(snapshot) = review.as_ref().filter(|_| verified == Some(true)) {
         match app::narrated::preview(&ws.pool, &ws.root, id, snapshot).await {
             Ok(Some(summary)) => {
                 speech = summary;
@@ -103,7 +110,7 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
         }
     }
     Ok(
-        json!({"conversation":app::work_thread::task_conversation(&ws.pool,id,tid).await?, "task": info, "speech":speech, "review": review, "actions": actions, "artifacts": artifacts}),
+        json!({"verified":verified,"conversation":app::work_thread::task_conversation(&ws.pool,id,tid).await?, "task": info, "speech":speech, "review": review, "actions": actions, "artifacts": artifacts}),
     )
     // resolvable 不单独下发：页面按 task.steps 的 status 判断哪些步骤可回填。
 }
