@@ -166,6 +166,18 @@ async function runSubmit() {
     emit('changed'); emit('open', next.task.task_id)
   }, '已提交创建草稿。')
 }
+const drafting=ref(false)
+function experiment(){
+  const speech=data.value?.speech
+  if(!speech || speech.error || !confirm(`将这 ${speech.lines.length} 句讲解及音色参数发送给 ${speech.provider} 合成配音，可能计费。已合成的相同片段会复用。继续吗？`))return
+  run(async()=>{
+    drafting.value=true
+    try {
+      const r=await (await request(`people/${props.person}/tasks/${props.task}/experiment`,{plan:speech.digest,allow_remote:true,sha256:data.value?.review?.sha256})).json()
+      emit('open',r.task_id)
+    } finally { drafting.value=false }
+  })
+}
 function accept() {
   const sha = data.value?.review?.sha256
   if (!confirm(interactive.value ? '确认这版互动作品？交付将使用本次审核的作品源文件。' : sha ? '接受这版口播稿？接受后任务完成，录音与后续产物以这一版为准。' : '接受审核？接受后任务完成。')) return
@@ -261,6 +273,18 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
         </form>
       </template>
       <template v-if="data.review">
+        <section class="speech" v-if="data.speech">
+          <strong>生成讲解视频</strong>
+          <p v-if="data.speech.error" role="alert">{{data.speech.error}}</p>
+          <template v-else>
+            <p>{{ data.speech.provider }} · {{ data.speech.model }} · {{ data.speech.voice_id }}</p>
+            <details><summary>核对讲解稿 · {{data.speech.lines.length}} 句</summary>
+              <ol><li v-for="(line,i) in data.speech.lines" :key="i">{{line}}</li></ol>
+            </details>
+            <button class="primary" :disabled="busy" @click="experiment"><Film/>{{drafting?'正在合成配音和动画…':'使用人物音色生成样片'}}</button>
+            <small>自动使用人物标识、片头和片尾。视频单独审核。</small>
+          </template>
+        </section>
         <h4>{{interactive?'互动作品':'口播稿'}} · 第 {{ data.review.revision }} 版 <span :class="['badge', data.review.status]">{{ data.review.status }}</span></h4>
         <p v-if="data.review.note" class="stop">退回理由：{{ data.review.note }}</p>
         <textarea v-if="mode==='revise'" v-model="body" rows="14" aria-label="修订口播稿"></textarea>
@@ -331,6 +355,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
 .screen audio{width:min(90%,540px);margin:48px auto}
 .files{margin:14px 0}
 .files summary{padding:6px 0}
+.speech{padding:16px;background:#f1f7f5;border-radius:14px;margin:16px 0;overflow-wrap:anywhere}.speech details{margin:12px 0;line-height:1.8}.speech small{display:block;margin-top:8px}
 .task .actions{gap:10px;flex-wrap:wrap}
 @media(max-width:600px){
  .preview-bar button{padding:5px 7px}.preview-bar button svg{display:none}

@@ -44,6 +44,7 @@ export interface PersonCapability {
 export interface Account { platform: string; id: string; appid: string; note: string; updated_at: string }
 export interface Artifact { step: string; index: number; kind: string; path: string; sha256: string }
 export interface TaskDetail {
+  speech?:{error?:string;provider:string;voice_id:string;model:string;digest:string;lines:string[]}|null
   task: { task_id: string; title: string; goal: string; state: string; stop_reason: string | null
     steps: { step_id: string; ordinal: number; kind: string; status: string; output_refs: unknown; verify_result: unknown }[] }
   review: { artifact_kind:string; revision: number; sha256: string; body: string; status: string; note: string | null } | null

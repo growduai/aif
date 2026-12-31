@@ -265,6 +265,10 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             "/api/people/{id}/lesson-sources",
             get(growth::lesson_sources),
         )
+        .route(
+            "/api/people/{id}/tasks/{tid}/experiment",
+            post(tasks::experiment),
+        )
         .route("/api/people/{id}/tasks/lesson", post(tasks::lesson))
         .route("/api/people/{id}/tasks/check", post(tasks::check))
         .route("/api/people/{id}/tasks/status", post(tasks::publish_status))

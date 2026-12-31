@@ -1362,3 +1362,18 @@ async fn aie_flow() {
         "completed"
     );
 }
+
+#[test]
+fn experiment_rejects_audio_and_unconfirmed_overrides() {
+    let valid = json!({"sha256":"revision","plan":"digest","allow_remote":true});
+    assert!(serde_json::from_value::<tasks::Experiment>(valid.clone()).is_ok());
+    for name in ["audio", "file", "voice_id", "provider", "lines"] {
+        let mut input = valid.clone();
+        input[name] = json!("override");
+        assert!(serde_json::from_value::<tasks::Experiment>(input).is_err());
+    }
+    assert!(serde_json::from_value::<tasks::Experiment>(json!({"sha256":"old"})).is_err());
+    let lines: Vec<String> = serde_json::from_str(include_str!("copy-lines.json")).unwrap();
+    assert_eq!(lines.len(), 9);
+    assert!(lines.iter().all(|s| !s.trim().is_empty()));
+}
