@@ -337,7 +337,28 @@ pub(super) async fn productions(State(ws): State<Shared>, Path(id): Path<String>
     ws.person(&id).await?;
     let mut list = production::list(&ws.pool, &ws.root, &id).await?;
     if let Some(rows) = list.as_array_mut() {
-        rows.iter_mut().for_each(super::production::for_workshop);
+        for row in rows {
+            // 列表没有 current_stage，审核后的任务状态会先于制作阶段更新。
+            if row["capability"] == "aie"
+                && row["pipeline"] == "interactive"
+                && row["stage"] == "preview"
+            {
+                if let Some(task) = row["stages"]
+                    .as_array()
+                    .and_then(|stages| {
+                        stages
+                            .iter()
+                            .find(|s| s["operation"] == "interactive.preview")
+                    })
+                    .and_then(|s| s["task_id"].as_str())
+                {
+                    if app::task::show(&ws.pool, task).await?.state == "Completed" {
+                        row["current_stage"] = json!("export");
+                    }
+                }
+            }
+            super::production::for_workshop(row);
+        }
     }
     Ok(Json(list))
 }

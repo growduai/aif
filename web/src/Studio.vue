@@ -21,7 +21,7 @@ import { render } from './render'
 const props = defineProps<{ setupPerson?:boolean; mediaUpdate?:{id:string}; startChat?:string; home: Home; person: Person; reload: () => Promise<void> }>()
 const emit = defineEmits<{ library:[];extensions:[]; busy: [value: boolean]; media: []; models: [] }>()
 const id = props.person.person_id, path = `people/${id}`
-const names:Record<string,string>={'工作台':'工作台','记录':'工作记录','目标':'工作目标','制作':'图文与视频','成长':'学习和记忆'}
+const names:Record<string,string>={'工作台':'工作台','记录':'工作记录','目标':'工作目标','制作':'制作作品','成长':'学习和记忆'}
 const inputBox=ref<HTMLTextAreaElement>()
 const projects=ref<HTMLDialogElement>()
 const showFiles=ref(false)

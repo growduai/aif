@@ -39,14 +39,16 @@ function startTask(){
 async function apply(path: string, payload: object, done: string) {
   await run(async () => { data.value = await (await request(`people/${props.person}/tasks/${props.task}/${path}`, payload)).json(); notice.value = done; mode.value = '' })
 }
+const interactive=computed(()=>data.value?.review?.artifact_kind==='interactive_source')
 const types = {
+  interactive_html:['互动作品',BookOpen],
   document:['文章',BookOpen],video:['视频',Film],pdf:['PDF',FileText],
   audio:['配音',AudioLines],cover:['封面',Image],image:['配图',Image],narration:['解说稿',FileText]
 } as const
 type Format=keyof typeof types
 function format(a:Artifact):Format|undefined{
   if(a.path.toLowerCase().endsWith('.md'))return a.kind==='narration'?'narration':'document'
-  if(['video','audio','pdf'].includes(a.kind))return a.kind as Format
+  if(['interactive_html','video','audio','pdf'].includes(a.kind))return a.kind as Format
   if(['image','cover'].includes(a.kind)&&/\.(png|webp|jpe?g)$/i.test(a.path))return a.kind as Format
 }
 const previews=computed(()=>(data.value?.artifacts||[]).flatMap(a=>{
@@ -66,6 +68,11 @@ async function preview(a:Artifact,scroll=false){
   release()
   active.value=a
   mediaKind.value=format(a)
+  if(a.kind==='interactive_html'){
+    previewBusy.value=false
+    media.value='/interactive/'+[props.person,props.task,a.step,a.index].map(encodeURIComponent).join('/')
+    return
+  }
   previewBusy.value=true
   if(scroll)viewer.value?.scrollIntoView({block:'start'})
   try{
@@ -161,7 +168,7 @@ async function runSubmit() {
 }
 function accept() {
   const sha = data.value?.review?.sha256
-  if (!confirm(sha ? '接受这版口播稿？接受后任务完成，录音与后续产物以这一版为准。' : '接受审核？接受后任务完成。')) return
+  if (!confirm(interactive.value ? '确认这版互动作品？交付将使用本次审核的作品源文件。' : sha ? '接受这版口播稿？接受后任务完成，录音与后续产物以这一版为准。' : '接受审核？接受后任务完成。')) return
   apply('accept', sha ? { sha256: sha } : {}, '已接受。')
 }
 function cancel() {
@@ -171,9 +178,9 @@ onMounted(() => run(async () => {
   accounts.value = await api<Account[]>('accounts').catch(() => [])
   data.value = await (await request(`people/${props.person}/tasks/${props.task}`)).json()
   body.value = data.value?.review?.body || ''
-  if(!data.value?.review && previews.value.length)void preview(previews.value[0].a)
+  if((!data.value?.review || interactive.value) && previews.value.length)void preview(previews.value[0].a)
 }))
-const fileNames:Record<string,string>={video:'讲解视频',document:'文章',pdf:'阅读文档',cover:'封面',image:'配图',audio:'配音',narration:'解说稿',storyboard:'分镜',subtitle:'字幕'}
+const fileNames:Record<string,string>={interactive_source:'作品源文件',interactive_html:'互动网页',video:'讲解视频',document:'文章',pdf:'阅读文档',cover:'封面',image:'配图',audio:'配音',narration:'解说稿',storyboard:'分镜',subtitle:'字幕'}
 function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'null' ? (s.length > 120 ? s.slice(0, 120) + '…' : s) : '' }
 </script>
 
@@ -193,13 +200,14 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
               <component :is="types[item.kind][1]"/>{{types[item.kind][0]}}{{previews.filter(p=>p.kind===item.kind).length>1?' '+(previews.filter(p=>p.kind===item.kind).indexOf(item)+1):''}}
             </button>
             <span class="spacer"/>
-            <button class="plain" v-if="active" :disabled="busy" @click="openArtifact(active,true)"><Download/>下载当前文件</button>
+            <button class="plain" v-if="active && !(interactive && active.kind==='interactive_html')" :disabled="busy" @click="openArtifact(active,true)"><Download/>下载当前文件</button>
           </div>
           <p role="status" v-if="previewBusy">正在打开文件…</p>
           <p role="alert" v-else-if="previewError">{{previewError}} <button v-if="active" @click="preview(active)">重新读取</button></p>
           <article v-else-if="reading" :key="active?.sha256" class="markdown manuscript" tabindex="0" v-html="reading"></article>
           <div class="screen" v-else-if="media">
-            <video v-if="mediaKind==='video'" :src="media" controls playsinline></video>
+            <iframe v-if="mediaKind==='interactive_html'" title="互动作品预览" sandbox="allow-scripts" :src="media"></iframe>
+            <video v-else-if="mediaKind==='video'" :src="media" controls playsinline></video>
             <audio v-else-if="mediaKind==='audio'" :src="media" controls></audio>
             <iframe v-else-if="mediaKind==='pdf'" title="阅读文档" :src="media"></iframe>
             <img v-else :src="media" :alt="active?.path">
@@ -213,7 +221,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
             <button v-else-if="a.kind==='preview'" @click="openArtifact(a,false)">打开预览</button>
             <button v-else-if="a.kind==='check_report' || a.kind==='publish_receipt'" @click="openArtifact(a, false)">{{ report ? '重新查看' : '查看' }}</button>
             <button v-if="a.kind==='publish_receipt'" @click="queryPublishStatus(a)">查询草稿状态</button>
-            <button v-else class="plain" @click="openArtifact(a, true)">下载</button>
+            <button v-else-if="!interactive || a.kind!=='interactive_html'" class="plain" @click="openArtifact(a, true)">下载</button>
             <button v-if="state==='Completed' && ['article_bundle','video'].includes(a.kind)" @click="startCheck(a)">分发前检查</button>
             <button v-if="state==='Completed' && a.kind==='article_bundle'" @click="startSubmit(a)">创建公众号草稿</button></li>
         </ul>
@@ -253,10 +261,13 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
         </form>
       </template>
       <template v-if="data.review">
-        <h4>口播稿 · 第 {{ data.review.revision }} 版 <span :class="['badge', data.review.status]">{{ data.review.status }}</span></h4>
+        <h4>{{interactive?'互动作品':'口播稿'}} · 第 {{ data.review.revision }} 版 <span :class="['badge', data.review.status]">{{ data.review.status }}</span></h4>
         <p v-if="data.review.note" class="stop">退回理由：{{ data.review.note }}</p>
         <textarea v-if="mode==='revise'" v-model="body" rows="14" aria-label="修订口播稿"></textarea>
+        <details v-else-if="interactive"><summary>核对作品源文件 · JSON</summary><pre>{{ data.review.body }}</pre></details>
         <pre v-else>{{ data.review.body }}</pre>
+        <p v-if="interactive && data.review.status==='returned'">请修改 JSON 后重新上传，生成新版预览。</p>
+        <p v-if="interactive && data.review.status==='accepted'">已通过审核。请回到制作记录，点击「生成交付文件」。</p>
         <p v-if="mode==='revise'" class="hint">保存后生成新一版待审稿，与当前稿相同的内容会被拒绝。</p>
       </template>
       <div v-if="mode==='return'"><textarea v-model="note" rows="3" aria-label="退回理由" placeholder="说明哪些段落需要修改"></textarea></div>
@@ -264,7 +275,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
         <template v-if="mode==='return'"><button class="primary" :disabled="busy || !note.trim()" @click="apply('return', { note }, '已退回，修订后重新审核。')">确认退回</button><button :disabled="busy" @click="mode=''">取消</button></template>
         <template v-else-if="mode==='revise'"><button class="primary" :disabled="busy || !body.trim()" @click="apply('revise', { body }, '已保存为新版待审稿。')">保存修订</button><button :disabled="busy" @click="mode=''; body = data.review?.body || ''">取消</button></template>
         <template v-else>
-          <button v-if="can('accept')" class="primary" @click="accept">{{ data.review ? '接受口播稿' : '接受审核' }}</button>
+          <button v-if="can('accept')" class="primary" @click="accept">{{ interactive ? '通过作品审核' : data.review ? '接受口播稿' : '接受审核' }}</button>
           <button v-if="can('return')" @click="mode='return'">退回修改</button>
           <button v-if="can('revise')" @click="mode='revise'">直接修订</button>
           <button v-if="can('pause')" @click="apply('pause', {}, '已暂停。')">暂停</button>

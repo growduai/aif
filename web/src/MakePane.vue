@@ -32,7 +32,7 @@ function download() {
     notice.value = `已下载 ${s.id}.zip。解压后先在目录里自测，通过后再用市场页的「从 ZIP 安装」。`
   })
 }
-const justInstalled = computed(() => props.installed.filter(c => !['aid', 'aiu', 'aik', 'aiv'].includes(c.id)))
+const justInstalled = computed(() => props.installed.filter(c => !['aid', 'aiu', 'aik', 'aiv', 'aie'].includes(c.id)))
 </script>
 
 <template>

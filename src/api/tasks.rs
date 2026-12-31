@@ -58,7 +58,13 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
         "Running" => actions.push("pause"),
         "ReviewRequired" => match review_status {
             Some("pending") => actions.extend(["accept", "return"]),
-            Some("returned") => actions.push("revise"),
+            Some("returned")
+                if !review
+                    .as_ref()
+                    .is_some_and(|r| r["artifact_kind"] == "interactive_source") =>
+            {
+                actions.push("revise")
+            }
             // 没有口播稿的审核步骤直接接受
             None => actions.push("accept"),
             _ => {}
@@ -94,6 +100,35 @@ pub(super) async fn artifact(
     State(ws): State<Shared>,
     Path((id, tid, step, index)): Path<(String, String, String, usize)>,
 ) -> Result<Response> {
+    artifact_response(ws, id, tid, step, index, false).await
+}
+
+// iframe 导航无法附加 X-AIF，只接受同源页面内嵌请求。沙箱不给作品同源权限。
+pub(super) async fn interactive(
+    State(ws): State<Shared>,
+    Path((id, tid, step, index)): Path<(String, String, String, usize)>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response> {
+    if !headers
+        .get("sec-fetch-site")
+        .is_some_and(|h| h == "same-origin")
+        || !headers.get("sec-fetch-dest").is_some_and(|h| h == "iframe")
+    {
+        return Err(Error(
+            StatusCode::FORBIDDEN,
+            "请从任务详情打开预览。".into(),
+        ));
+    }
+    artifact_response(ws, id, tid, step, index, true).await
+}
+async fn artifact_response(
+    ws: Shared,
+    id: String,
+    tid: String,
+    step: String,
+    index: usize,
+    interactive: bool,
+) -> Result<Response> {
     let p = ws.person(&id).await?;
     let detail = detail_inner(&ws, &p.person_id, target(&tid)?).await?;
     let a = detail["artifacts"]
@@ -108,6 +143,9 @@ pub(super) async fn artifact(
         a["sha256"].as_str().unwrap_or_default(),
         a["kind"].as_str().unwrap_or_default(),
     );
+    if interactive && kind != "interactive_html" {
+        return Err(missing());
+    }
     let file = app::task::artifact_path(&ws.root, &tid, &step, path).map_err(usage_error)?;
     let bytes = tokio::fs::read(&file).await.map_err(io_error)?;
     if !aip::ids::sha256_hex(&bytes).eq_ignore_ascii_case(sha) {
@@ -118,12 +156,13 @@ pub(super) async fn artifact(
     }
     let mut builder = Response::builder().header(header::CACHE_CONTROL, "no-store");
     builder = match kind {
+        "interactive_html" if interactive=>builder.header(header::CONTENT_TYPE,"text/html; charset=utf-8").header(header::CONTENT_SECURITY_POLICY,"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"),
         // 预览是本机生成的 HTML，仍按不可信内容对待：禁止脚本与远端加载，沙箱隔离。
         "preview" => builder
             .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
             .header(
                 header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+                "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
             )
             .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
             .header(header::HeaderName::from_static("sandbox"), ""),
@@ -365,6 +404,13 @@ pub(super) async fn revise(
             "临时文件操作失败。".into(),
         )
     })?;
+    if app::script_review::review(&ws.pool, &ws.root, &tid, None, None)
+        .await
+        .map_err(usage_error)?["artifact_kind"]
+        == "interactive_source"
+    {
+        return Err(invalid("请上传修改后的 JSON 重新生成预览。"));
+    }
     let path = dir.path().join("revision.md");
     tokio::fs::write(&path, body).await.map_err(|_| {
         Error(

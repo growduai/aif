@@ -1,6 +1,4 @@
-//! 制作（AIV 口播 → 分镜 → 渲染）：镜像 CLI `aip production create/resume` 对
-//! `app::production` 的调用。页面只收集用户选择的来源文件；审稿、配音和成片
-//! 复核的人工门仍由库控制，Web 层不另造流程。
+//! 制作流程沿用 AIP 的审核和交付状态。
 use super::*;
 use axum::extract::Multipart;
 use serde::Deserialize;
@@ -34,13 +32,16 @@ fn chars(n: i64) -> Result<i64> {
     }
 }
 
-// 此表单只接收文档并进入口播审核，其他类型的流水线使用各自的输入表单。
+const AIE: &str = "aie:interactive";
 async fn choices_for(ws: &Shared, id: &str) -> Result<Vec<String>> {
     let person = ws.person(id).await?;
     let mut choices = Vec::new();
     if app::capability::is_loaded_for_person(&ws.pool, &person.person_id, "aip.production").await? {
         for flow in app::pipeline::available(&ws.pool, Some(&person.person_id)).await? {
-            if flow.entry().operation == "script.propose" && flow.entry().review {
+            if flow.entry().review
+                && (flow.entry().operation == "script.propose"
+                    || (flow.selector() == AIE && flow.entry().operation == "interactive.preview"))
+            {
                 choices.push(flow.selector());
             }
         }
@@ -52,8 +53,8 @@ pub(super) async fn choices(State(ws): State<Shared>, Path(id): Path<String>) ->
     Ok(Json(json!(choices_for(&ws, &id).await?)))
 }
 
-/// multipart：可选 `title`、可选 `max_chars`、恰好一个 `file`（.md/.txt，UTF-8 文本）。
-/// 创建制作记录并运行口播草稿任务；审稿在任务详情中完成。
+/// multipart：可选 `title`、可选 `max_chars`、恰好一个 `file`（.md/.txt/.json，UTF-8 文本）。
+/// 创建制作记录并运行首阶段任务；审稿在任务详情中完成。
 pub(super) async fn create(
     State(ws): State<Shared>,
     Path(id): Path<String>,
@@ -105,8 +106,8 @@ pub(super) async fn create(
                     .await
                     .map_err(|_| invalid("上传内容不完整。"))?;
                 let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-                if !matches!(ext.as_str(), "md" | "txt") {
-                    return Err(invalid("制作来源只支持 .md 或 .txt 文本。"));
+                if !matches!(ext.as_str(), "md" | "txt" | "json") {
+                    return Err(invalid("制作来源只支持 .md、.txt 或 .json。"));
                 }
                 if bytes.is_empty() || bytes.len() > MAX_SOURCE {
                     return Err(invalid("来源文件不能为空，且不超过 8 MiB。"));
@@ -146,8 +147,20 @@ pub(super) async fn create(
     let selected = match pipeline {
         Some(name) if choices.contains(&name) => name,
         None if choices.len() == 1 => choices[0].clone(),
-        _ => return Err(invalid("请选择当前人物已授权并加载的口播审核流水线。")),
+        _ => return Err(invalid("请选择当前人物已授权并加载的制作流水线。")),
     };
+    let is_json = source_name.to_ascii_lowercase().ends_with(".json");
+    if selected == AIE {
+        if !is_json {
+            return Err(invalid("互动作品需要 .json 文件。"));
+        }
+        let bytes = tokio::fs::read(&path).await.map_err(io_error)?;
+        if !serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| v.is_object()) {
+            return Err(invalid("互动作品必须是有效的 JSON 对象。"));
+        }
+    } else if is_json {
+        return Err(invalid("口播制作需要 .md 或 .txt 文件。"));
+    }
     let created = app::production::create(
         &ws.pool,
         &ws.root,
@@ -163,6 +176,7 @@ pub(super) async fn create(
     .map_err(usage_error)?;
     Ok(Json(json!({
         "production_id": created["production_id"],
+        "task_id": created["task_id"],
         "script_task_id": created["task_id"],
         "task_state": created["task_state"],
         "source_name": source_name,
@@ -216,6 +230,20 @@ pub(super) fn for_workshop(p: &mut Value) {
     let Some(stages) = p["stages"].as_array() else {
         return;
     };
+    if p["capability"] == "aie" && p["pipeline"] == "interactive" {
+        let delivery = stages
+            .iter()
+            .find(|s| s["operation"] == "interactive.deliver" && s["state"] == "completed")
+            .map(|s| s["task_id"].clone());
+        let stage = p["current_stage"].clone();
+        if stage.is_string() {
+            p["stage"] = stage;
+        }
+        if let Some(task) = delivery {
+            p["delivery_task_id"] = task;
+        }
+        return;
+    }
     let Some(script) = stages.iter().find(|s| s["operation"] == "script.propose") else {
         return;
     };
@@ -237,4 +265,40 @@ pub(super) fn for_workshop(p: &mut Value) {
     if let Some(stage) = stage {
         p["stage"] = stage;
     }
+}
+
+pub(super) async fn export_html(
+    State(ws): State<Shared>,
+    Path((id, pid)): Path<(String, String)>,
+) -> Result<Response> {
+    let _guard = ws.lock()?;
+    let person = ws.person(&id).await?;
+    let mut p = app::production::status(&ws.pool, &ws.root, &person.person_id, &pid)
+        .await
+        .map_err(usage_error)?["production"]
+        .clone();
+    for_workshop(&mut p);
+    if !p["delivery_task_id"].is_string() {
+        return Err(invalid("请先审核互动作品并完成交付任务。"));
+    }
+    let dir = tempfile::tempdir().map_err(io_error)?;
+    let file = dir.path().join("index.html");
+    let result = app::production::export(&ws.pool, &ws.root, &person.person_id, &pid, &file)
+        .await
+        .map_err(usage_error)?;
+    let bytes = tokio::fs::read(file).await.map_err(io_error)?;
+    if result["sha256"] != aip::ids::sha256_hex(&bytes) {
+        return Err(Error(StatusCode::CONFLICT, "交付文件已变化。".into()));
+    }
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=index.html",
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
 }

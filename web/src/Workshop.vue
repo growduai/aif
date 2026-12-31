@@ -257,20 +257,36 @@ function createArticle() {
   })
 }
 function onArticlePick(e: Event) { articleFiles.value = (e.target as HTMLInputElement).files ?? undefined }
-// 新建制作：来源文档 → script.propose，口播稿进入任务详情的审核
+const interactive = computed(()=>pipeline.value==='aie:interactive')
+watch(pipeline,()=>{
+  prodFile.value=undefined
+  if(prodPick.value) prodPick.value.value=''
+})
+function downloadHtml(pid:string){
+  run(async()=>{
+    const blob=await (await request(`${path}/productions/${pid}/export-html`,{})).blob()
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(blob)
+    link.download='index.html'
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+    await loadProductions()
+  })
+}
 function createProduction() {
   const f = prodFile.value
   if (!f) return
   run(async () => {
     const form = new FormData()
     if (prodTitle.value.trim()) form.append('title', prodTitle.value.trim())
+    else if(interactive.value) form.append('title',f.name.replace(/\.json$/i,'').slice(0,200))
     form.append('pipeline', pipeline.value)
     form.append('file', f)
     const r = await (await request(`${path}/tasks/production`, form)).json()
     prodTitle.value = ''; prodFile.value = undefined
     if (prodPick.value) prodPick.value.value = ''
-    await reloadLists(); openTask.value = r.script_task_id
-    notice.value = '制作已创建，口播稿任务正在运行。'
+    await reloadLists(); openTask.value = r.task_id
+    notice.value = ''
   })
 }
 function onProductionPick(e: Event) { prodFile.value = (e.target as HTMLInputElement).files?.[0] }
@@ -319,7 +335,7 @@ function save() {
 function onPick(e: Event) { chooseFile((e.target as HTMLInputElement).files?.[0]) }
 const states: Record<string,string> = { Running: '进行中', Paused: '已暂停', NeedsHuman: '待人工处理', ReviewRequired: '待审核', Completed: '已完成', Failed: '失败', Cancelled: '已取消' }
 function state(s: unknown) { return states[s as string] || s }
-const stages: Record<string,string> = { script: '口播', narration: '配音', storyboard: '分镜', render: '渲染', review: '成片复核', exported: '已导出' }
+const stages: Record<string,string> = { preview:'互动预览', export:'交付', script: '口播', narration: '配音', storyboard: '分镜', render: '渲染', review: '成片复核', exported: '已导出' }
 const pstatus: Record<string,string> = { active: '进行中', paused: '已暂停', completed: '已完成' }
 function stage(s: unknown) { return stages[s as string] || s }
 </script>
@@ -435,33 +451,36 @@ function stage(s: unknown) { return stages[s as string] || s }
     <section v-else class="production">
       <p v-if="!productionLoaded && busy" role="status">正在读取制作资料和任务…</p>
       <div v-if="productionLoaded" v-show="!openTask">
-      <h2>图文与视频制作</h2>
-      <p v-if="data?.saved">使用 {{person.display_name}} 已保存的声音、形象、品牌、标识和片头片尾。</p>
-      <p v-else>需要使用数字人的声音和形象时，请先在「基础完善 → 素材」保存人物版本。</p>
+
       <section v-if="lessons" class="box">
+        <p v-if="data?.saved">使用 {{person.display_name}} 已保存的声音、形象、品牌、标识和片头片尾。</p>
+        <p v-else>需要使用数字人的声音和形象时，请先在「基础完善 → 素材」保存人物版本。</p>
         <h3>用已审母稿制作图文和视频</h3>
         <p>仅列出已关联原声和视频的母稿。本地制作 PDF、讲解视频、配音和字幕。重新制作会保留旧任务，成片需人工审核。</p>
         <label>母稿<select aria-label="母稿" v-model="source" :disabled="busy"><option value="">选择知识库文档</option><option v-for="d in sources" :key="d.document_id" :value="d.document_id">{{d.title||d.rel_path}} · v{{d.current_revision}}</option></select></label>
         <button class="primary" :disabled="busy||!source||!data?.saved" @click="produce">制作图文和视频</button>
         <p v-if="rendering" role="status"><progress/> 本地制作中 · {{elapsed}} 秒</p>
       </section>
-      <template v-if="pipelines.length || productions.length"><h3>制作记录</h3>
+      <template v-if="pipelines.length || productions.length"><h3 v-if="pipelines.length">{{ interactive ? '制作互动作品' : pipeline ? '制作口播视频' : '新建作品' }}</h3>
       <form v-if="pipelines.length" class="row wrap article" @submit.prevent="createProduction">
-        <select v-if="pipelines.length > 1" aria-label="制作流水线" v-model="pipeline">
-          <option disabled value="">请选择制作流水线</option>
-          <option v-for="name in pipelines" :key="name" :value="name">{{ name }}</option>
+        <select v-if="pipelines.length > 1" aria-label="制作类型" :disabled="busy" v-model="pipeline">
+          <option disabled value="">选择作品类型</option>
+          <option v-for="name in pipelines" :key="name" :value="name">{{ name==='aie:interactive' ? '互动作品 · AIE' : '口播视频 · '+name }}</option>
         </select>
-          <input aria-label="制作标题" v-model="prodTitle" maxlength="200" placeholder="标题，留空为「统一制作」">
-          <input hidden ref="prodPick" type="file" accept=".md,.txt" @change="onProductionPick">
-          <button type="button" @click="prodPick?.click()"><Upload/> {{ prodFile ? prodFile.name : '选择来源文档' }}</button>
-          <button class="primary" :disabled="busy || !pipeline || !prodFile">新建制作</button>
-          <small>选一篇 .md 或 .txt，所选能力据此生成口播稿并进入审核。审核通过后点「继续」，按所选流水线推进。</small>
+          <input aria-label="制作标题" v-model="prodTitle" maxlength="200" placeholder="作品标题（可选）">
+          <input hidden ref="prodPick" type="file" :accept="interactive?'.json':'.md,.txt'" @change="onProductionPick" >
+          <button type="button" :disabled="busy || !pipeline" @click="prodPick?.click()"><Upload/> {{ prodFile ? prodFile.name : interactive ? '选择作品 JSON' : '选择来源文档' }}</button>
+          <button class="primary" :disabled="busy || !pipeline || !prodFile">{{ interactive ? '生成互动预览' : '新建制作' }}</button>
+          <small v-if="interactive">上传 AIE 作品 JSON，在预览中试用并审核。通过后生成离线 HTML，无需配音或人物素材。</small>
+          <small v-else-if="pipeline">选一篇 .md 或 .txt，所选能力据此生成口播稿并进入审核。审核通过后点「继续」，按所选流水线推进。</small>
       </form>
+      <h3>制作记录</h3>
       <div class="list"><div v-for="p in productions" :key="p.production_id">
         <div class="row wrap"><strong>{{ p.title }}</strong>{{ stage(p.stage) }} · {{ pstatus[p.status] || p.status }}
           <span class="spacer"></span><small>{{ date(p.updated_at) }}</small>
           <button v-if="p.stage==='narration' && personLoaded('aip.narration')" :disabled="busy" @click="narration(p.script_task_id)">配音审核</button>
-          <button v-if="p.status !== 'completed'" class="plain" :disabled="busy || !!p.provider_error" @click="resumeProduction(p.production_id)">继续</button>
+          <button v-if="p.delivery_task_id" :disabled="busy" @click="downloadHtml(p.production_id)">下载离线 HTML</button>
+          <button v-else-if="p.status !== 'completed'" class="plain" :disabled="busy || !!p.provider_error" @click="resumeProduction(p.production_id)">{{p.capability==='aie' ? (p.stage==='export'?'生成交付文件':'查看预览') : '继续'}}</button>
         </div>
         <small v-if="p.provider_error && p.status !== 'completed'" role="alert">{{ p.provider_error }}</small>
         <small v-else-if="p.stage==='narration' && !personLoaded('aip.narration')">请在人物能力页加载口播能力。</small>
@@ -481,9 +500,9 @@ function stage(s: unknown) { return stages[s as string] || s }
           </div>
         </section>
       </div>
-        <p v-if="!productions.length">暂无制作记录。{{ pipelines.length ? '在上方新建制作。' : '请为当前人物加载已启用并授权的口播审核流水线。' }}</p></div>
+        <p v-if="!productions.length">暂无制作记录。{{ pipelines.length ? '在上方新建制作。' : '请为当前人物加载已启用并授权的制作能力。' }}</p></div>
       </template>
-      <h3>图文任务与历史成果</h3>
+      <h3>任务与历史成果</h3>
       <form v-if="articleOp" class="row wrap article" @submit.prevent="createArticle">
           <input aria-label="图文标题" v-model="articleTitle" maxlength="200" placeholder="标题，留空用文档一级标题">
           <input hidden ref="articlePick" type="file" multiple accept=".md,.txt,.png,.jpg,.jpeg,.gif,.webp" @change="onArticlePick">

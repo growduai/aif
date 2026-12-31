@@ -46,7 +46,7 @@ export interface Artifact { step: string; index: number; kind: string; path: str
 export interface TaskDetail {
   task: { task_id: string; title: string; goal: string; state: string; stop_reason: string | null
     steps: { step_id: string; ordinal: number; kind: string; status: string; output_refs: unknown; verify_result: unknown }[] }
-  review: { revision: number; sha256: string; body: string; status: string; note: string | null } | null
+  review: { artifact_kind:string; revision: number; sha256: string; body: string; status: string; note: string | null } | null
   actions: string[]
   artifacts: Artifact[]
 }

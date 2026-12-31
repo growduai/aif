@@ -1262,3 +1262,103 @@ fn conversation_titles_hide_work_payloads() {
     assert_eq!(conversation_title("/work plan 整理  资料"), "整理 资料");
     assert_eq!(conversation_title(&"资料".repeat(50)).chars().count(), 48);
 }
+
+#[tokio::test]
+#[ignore = "需要在相邻的 aie 仓库先运行 npm run package，并提供 Node.js 20+"]
+async fn aie_flow() {
+    let (root, app) = setup().await;
+    let base = person(&app).await;
+    let pool = app::open_workspace(root.path()).await.unwrap();
+    let cap = app::capability::load(&std::fs::canonicalize("../aie/dist/aie").unwrap()).unwrap();
+    app::capability::install(&pool, &cap).await.unwrap();
+    app::capability::set_enabled(&pool, "aie", true)
+        .await
+        .unwrap();
+    let person = base.split('/').next_back().unwrap();
+    app::capability::set_person(&pool, person, "aie", true)
+        .await
+        .unwrap();
+    assert_eq!(
+        json_call(&app, &format!("{base}/production-pipelines"), Value::Null).await,
+        json!(["aie:interactive"])
+    );
+    let upload = |file: &str, doc: &str| {
+        app.clone().oneshot(Request::builder().uri(format!("{base}/tasks/production")).method("POST").header("host",HOST).header("origin",format!("http://{HOST}")).header("x-aif","1").header("content-type","multipart/form-data; boundary=b").body(Body::from(format!("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file}\"\r\n\r\n{doc}\r\n--b\r\nContent-Disposition: form-data; name=\"pipeline\"\r\n\r\naie:interactive\r\n--b--\r\n"))).unwrap())
+    };
+    for (file, doc) in [("a.md", "{}"), ("a.json", "{")] {
+        assert_eq!(
+            upload(file, doc).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let res = upload(
+        "pages.json",
+        &std::fs::read_to_string("../aie/examples/pages.json").unwrap(),
+    )
+    .await
+    .unwrap();
+    let created: Value =
+        serde_json::from_slice(&to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(created["task_state"], "ReviewRequired", "{created}");
+    let tid = created["task_id"].as_str().unwrap();
+    let task = format!("{base}/tasks/{tid}");
+    let detail = json_call(&app, &task, Value::Null).await;
+    assert_eq!(
+        detail["review"]["artifact_kind"], "interactive_source",
+        "{detail}"
+    );
+    let a = detail["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["kind"] == "interactive_html")
+        .unwrap();
+    let frame = format!(
+        "/interactive/{person}/{tid}/{}/{}",
+        a["step"].as_str().unwrap(),
+        a["index"]
+    );
+    call(&app, &frame, None, StatusCode::FORBIDDEN).await;
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(frame)
+                .header("host", HOST)
+                .header("sec-fetch-site", "same-origin")
+                .header("sec-fetch-dest", "iframe")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers()[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .starts_with("sandbox allow-scripts; default-src 'none'"));
+    let prod = format!(
+        "{base}/productions/{}",
+        created["production_id"].as_str().unwrap()
+    );
+    let export = format!("{prod}/export-html");
+    call(&app, &export, Some(b"{}".to_vec()), StatusCode::BAD_REQUEST).await;
+    json_call(
+        &app,
+        &format!("{task}/accept"),
+        json!({"sha256":detail["review"]["sha256"]}),
+    )
+    .await;
+    assert_eq!(
+        json_call(&app, &format!("{base}/productions"), Value::Null).await[0]["stage"],
+        "export"
+    );
+    let r = json_call(&app, &format!("{prod}/resume"), json!({})).await;
+    assert!(r["production"]["delivery_task_id"].is_string(), "{r}");
+    let bytes = call(&app, &export, Some(b"{}".to_vec()), StatusCode::OK).await;
+    assert!(String::from_utf8(bytes).unwrap().contains("<script"));
+    assert_eq!(
+        json_call(&app, &format!("{base}/productions"), Value::Null).await[0]["status"],
+        "completed"
+    );
+}

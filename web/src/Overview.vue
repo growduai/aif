@@ -91,7 +91,7 @@ onMounted(async () => {
         <section class="surface shortcuts">
           <h2>常用操作</h2>
           <button @click="emit('go','成长')"><BookOpen/>学习和记忆<ChevronRight/></button>
-          <button @click="emit('go','制作')"><Clapperboard/>图文和视频制作<ChevronRight/></button>
+          <button @click="emit('go','制作')"><Clapperboard/>制作作品<ChevronRight/></button>
         </section>
       </div>
     </div>

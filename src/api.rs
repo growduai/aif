@@ -288,6 +288,14 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             "/api/people/{id}/tasks/{tid}/artifacts/{step}/{index}",
             get(tasks::artifact),
         )
+        .route(
+            "/api/people/{id}/productions/{pid}/export-html",
+            post(production::export_html),
+        )
+        .route(
+            "/interactive/{id}/{tid}/{step}/{index}",
+            get(tasks::interactive),
+        )
         .fallback(get(static_file))
         .with_state(Arc::new(Workspace {
             root,
@@ -312,7 +320,9 @@ async fn local_only(State(host): State<String>, req: Request, next: Next) -> Res
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'".parse().unwrap());
+    if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+        headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'".parse().unwrap());
+    }
     response
 }
 

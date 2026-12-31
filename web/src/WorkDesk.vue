@@ -54,7 +54,7 @@ onBeforeUnmount(()=>window.clearInterval(timer))
   <template v-else>
     <div class="inner-head mast">
       <h1>工作记录</h1>
-      <button @click="start('制作')"><Clapperboard/>图文与视频</button>
+      <button @click="start('制作')"><Clapperboard/>制作作品</button>
     </div>
     <button v-if="hasAssignment(draft)" class="draft-link" @click="start('目标')">
       <FileText/><span>{{draft.objective||'未命名工作'}}</span>继续填写<ArrowRight/>
