@@ -65,7 +65,7 @@ function parent(t:Task){
   return data.value?.tasks.find(row=>row.id===t.parent)?.title||data.value?.goals.find(row=>row.id===t.goal)?.title
 }
 const sources:Record<string,string>={conversation:'对话需求',manual:'独立工作',reply:'从回复创建',task:'任务派生',goal:'目标派发'}
-const names:Record<string,string>={snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.list':'查询能力','capability.propose':'提出任务'}
+const names:Record<string,string>={snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.gap':'说明能力缺口','capability.list':'查询能力','capability.propose':'提出任务'}
 const name=(s:string)=>names[s]||readable(stateLabel(s))
 </script>
 <template>

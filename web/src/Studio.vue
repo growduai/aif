@@ -168,6 +168,11 @@ function openQueue(key:string){
   Object.assign(inbox,{filter:key,query:'',limit:8})
   navigate('记录')
 }
+function discussGap(report:string){
+  if(draft.value.trim()){error.value='请先处理输入框里的草稿。';return}
+  draft.value=`请保留原目标，比较补充能力与调整方案的代价和局限。先讨论，不创建任务。以下是此前的缺口说明。\n${report}`
+  nextTick(()=>inputBox.value?.focus())
+}
 function reviseInChat(task:string,title:string,note:string){
   const text='请修改「'+title+'」（任务 '+task+'），保留原版本。修改意见如下。\n'+note
   if(!draft.value.includes(text)){
@@ -432,6 +437,10 @@ function download() {
                 <div class="reply-links" v-if="msg.content && !busy">
                   <button v-if="msg.tools?.some(t=>t.startsWith('code.'))" @click="viewProjects">查看项目文件</button>
                   <button v-if="msg.tools?.includes('memory.propose')" @click="learningPanel='memories';navigate('成长')">审核记忆</button>
+                  <template v-if="msg.tools?.includes('capability.gap')">
+                    <button @click="discussGap(msg.content)">讨论可选方案</button>
+                    <button @click="navigate('能力')">查看已有能力</button>
+                  </template>
                   <button class="copy-reply" @click="copyReply(index,msg.content)"><Copy/>{{copied===index?'已复制':'复制'}}</button>
                   <details><summary>使用这条回复</summary>
                     <button @click="planFrom(index)">转为工作目标</button>
