@@ -6,7 +6,7 @@ import {label} from './work'
 const props=defineProps<{person:string;cid:string;messages:Message[]}>()
 const emit=defineEmits<{go:[page:string,id:string];loaded:[];revise:[id:string,title:string,note:string]}>()
 type Item={id:string;seq:number|null;title:string;state:string;events:{event:string;state:string;at:string}[]}
-type Task=Item & {display_state:string;parent:string|null;goal:string|null;files:{name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
+type Task=Item & {at:string;origin:{kind:string|null;version:string|null;goal_revision:number|null;model:string|null;profile:string|null};display_state:string;parent:string|null;goal:string|null;files:{name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
 type Trace={tasks:Task[];goals:Item[];calls:{seq:number;tool:string;state:string;at:string}[]}
 const data=ref<Trace>(),error=ref('')
 const feedback=ref(''),saving=ref(false)
@@ -45,6 +45,7 @@ function source(item:Item){
 function parent(t:Task){
   return data.value?.tasks.find(row=>row.id===t.parent)?.title||data.value?.goals.find(row=>row.id===t.goal)?.title
 }
+const sources:Record<string,string>={conversation:'对话需求',manual:'独立工作',reply:'从回复创建',task:'任务派生',goal:'目标派发'}
 const names:Record<string,string>={snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.list':'查询能力','capability.propose':'提出任务'}
 const name=(s:string)=>names[s]||readable(stateLabel(s))
 </script>
@@ -69,6 +70,12 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
         <p>退回意见 · {{t.reviews.at(-1)?.note}}</p>
         <button @click="emit('revise',t.id,taskName(t.title),t.reviews.at(-1)?.note||'')">带入对话修改</button>
       </div>
+      <details v-if="t.origin?.kind"><summary>查看工作来源</summary>
+        <div>{{sources[t.origin.kind]}} · {{date(t.at)}}</div>
+        <div v-if="t.origin.model">发起对话模型 · {{t.origin.model}}（{{t.origin.profile}}）</div>
+        <div v-if="t.origin.version">创建时人物版本 · {{t.origin.version}}</div>
+        <div v-if="t.origin.goal_revision">派发时目标版本 · {{t.origin.goal_revision}}</div>
+      </details>
       <details><summary>执行与审核 · {{t.events.length}} 条记录</summary>
         <div v-for="(e,i) in t.events" :key="i">{{date(e.at)}} · {{name(e.event).replace('step:','步骤 ').replace('review:','审核 #')}} · {{name(e.state)}}</div>
         <div v-for="r in t.reviews" :key="r.revision">第 {{r.revision}} 版 · {{name(r.status)}} {{r.note}}

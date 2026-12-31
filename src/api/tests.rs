@@ -472,6 +472,40 @@ async fn task_review_flow_without_script() {
     );
     let before = json_call(&app, &trace, Value::Null).await;
     assert_eq!(before["tasks"][0]["id"], tid);
+    assert_eq!(before["tasks"][0]["origin"]["kind"], "manual");
+    assert!(before["tasks"][0]["origin"]["model"].is_null());
+    let profile: String =
+        sqlx::query_scalar("SELECT model_profile FROM conversations WHERE conversation_id=?")
+            .bind(cid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(profile, "");
+    assert!(
+        app::work_thread::bind_first_model(&pool, "other", cid, "mock")
+            .await
+            .is_err()
+    );
+    call(
+        &app,
+        &format!("{base}/chat"),
+        Some(
+            json!({"conversation":cid,"model":"mock","message":"查看工作"})
+                .to_string()
+                .into_bytes(),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(app::work_thread::bind_first_model(&pool, &pid, cid, "mock")
+        .await
+        .is_err());
+    let reopened = router(root.path().into(), HOST.into()).await.unwrap();
+    let persisted = json_call(&reopened, &trace, Value::Null).await;
+    assert_eq!(
+        persisted["tasks"][0]["origin"],
+        before["tasks"][0]["origin"]
+    );
     assert_eq!(pending["actions"], json!(["start", "cancel"]));
     json_call(&app, &format!("{base}/tasks/{tid}/resume"), json!({})).await;
     let d = json_call(&app, &format!("{base}/tasks/{tid}"), Value::Null).await;

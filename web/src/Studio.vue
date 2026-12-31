@@ -137,6 +137,7 @@ async function copyReply(index:number,text:string){
 }
 const messages = ref<Message[]>([]), log = ref<HTMLElement>(), upload = ref<HTMLInputElement>()
 const editingBase = ref<string | null>(null)
+const unbound=computed(()=>!!cid.value && sessions.value.find(s=>s.conversation_id===cid.value)?.model_profile==='')
 const modelKnown = computed(() => model.value === 'mock' || props.home.models.some(m => m.id === model.value))
 const kinds: Record<string,string> = { voice: '声音', image: '图片', video: '视频' }
 const image = computed(()=>props.person.avatar || portrait(props.person.display_name))
@@ -263,7 +264,7 @@ async function switchChat(next = '') {
   const session = sessions.value.find(s => s.conversation_id === next)
   const rows = next ? await api<Message[]>(`${path}/messages/${next}`) : []
   cid.value = next
-  model.value=session?.model_profile || newModel.value || detail.value?.model || props.home.models[0]?.id || 'mock'
+  model.value=session ? session.model_profile : newModel.value || detail.value?.model || props.home.models[0]?.id || 'mock'
   copied.value=-1
   messages.value = rows; scroll(true)
 }
@@ -443,15 +444,15 @@ function download() {
           <div class="composer">
             <textarea ref="inputBox" v-model="draft" :disabled="busy" maxlength="16000" rows="2" aria-label="消息" placeholder="描述你的目标，或告诉我哪里需要改进…" @keydown="onKey"></textarea>
             <div class="row"><Box/>
-              <select aria-label="模型" v-model="model" :disabled="!!cid || busy">
-                <option value="mock">离线回声</option><option v-for="m in home.models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.model }}</option>
-                <option v-if="!modelKnown" :value="model">{{ model }}（未配置）</option>
+              <select aria-label="模型" v-model="model" :disabled="(!!cid && !unbound) || busy">
+                <option v-if="unbound" disabled value="">请选择对话模型</option><option value="mock">离线回声</option><option v-for="m in home.models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.model }}</option>
+                <option v-if="model && !modelKnown" :value="model">{{ model }}（未配置）</option>
               </select>
               <button v-if="!home.models.length" class="plain" :disabled="busy" @click="emit('models')">添加模型</button>
               <span class="spacer"></span><small v-if="draft.length>14000">{{draft.length}} / 16000</small><button class="primary send" aria-label="发送" :disabled="!draft.trim() || busy || !modelKnown" @click="send"><ArrowUp/></button>
             </div>
           </div>
-          <small class="hint">{{ model==='mock' ? '离线回声仅重复输入，不生成智能回复。' : '对话与上下文将发送至所选模型服务。' }}{{ cid ? ' 切换模型请新建对话。' : '' }}</small>
+          <small class="hint">{{ !model?'首次发送前请选择模型。':model==='mock' ? '离线回声仅重复输入，不生成智能回复。' : '对话与上下文将发送至所选模型服务。' }}{{ cid && !unbound ? ' 切换模型请新建对话。' : '' }}</small>
         </div>
         <dialog class="project-results thread-detail" ref="threadDialog" aria-label="对话任务详情" @close="closeThread" @cancel="busy && $event.preventDefault()">
           <ThreadTask v-if="threadTask" :key="threadTask" :person="id" :task="threadTask"

@@ -209,7 +209,7 @@ pub(super) async fn turn(
     let existing = match input.conversation {
         Some(cid) => {
             let c = owned(&ws, &id, &cid).await?;
-            if input.model != c.model_profile {
+            if !c.model_profile.is_empty() && input.model != c.model_profile {
                 return Err(invalid("切换模型请新建对话。"));
             }
             Some(c)
@@ -223,7 +223,14 @@ pub(super) async fn turn(
         (Arc::new(TimedModel(for_profile(&profile)?)), profile.model)
     };
     let c = match existing {
-        Some(c) => c,
+        Some(mut c) => {
+            if c.model_profile.is_empty() {
+                app::work_thread::bind_first_model(&ws.pool, &id, &c.conversation_id, &input.model)
+                    .await?;
+                c.model_profile = input.model.clone();
+            }
+            c
+        }
         None => {
             conversation::create(&ws.pool, &id, &input.model, &app::chat::m0_policy_hash()).await?
         }
