@@ -302,3 +302,65 @@ pub(super) async fn export_html(
     )
         .into_response())
 }
+
+/// Local template shortcut. Reopen an active preview instead of starting a duplicate.
+pub(super) async fn template(
+    State(ws): State<Shared>,
+    Path((id, topic)): Path<(String, String)>,
+) -> Data {
+    let (source, title) = match topic.as_str() {
+        "copy" => (include_str!("scenes/pages.json"), "写时复制实验"),
+        "quadratic" => (include_str!("scenes/parabola.json"), "二次函数实验"),
+        "projectile" => (include_str!("scenes/flight.json"), "平抛运动实验"),
+        _ => return Err(invalid("未知实验模板。")),
+    };
+    let _guard = ws.lock()?;
+    if !choices_for(&ws, &id)
+        .await?
+        .iter()
+        .any(|choice| choice == AIE)
+    {
+        return Err(invalid("请先为当前人物加载 AIE 和制作流程。"));
+    }
+    let digest = aip::ids::sha256_hex(source.as_bytes());
+    let list = app::production::list(&ws.pool, &ws.root, &id)
+        .await
+        .map_err(usage_error)?;
+    if let Some(task) = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| {
+            row["source_sha256"] == digest
+                && row["capability"] == "aie"
+                && row["pipeline"] == "interactive"
+                && matches!(row["status"].as_str(), Some("active" | "paused"))
+        })
+        .and_then(|row| row["stages"].as_array())
+        .and_then(|stages| {
+            stages
+                .iter()
+                .find(|s| s["operation"] == "interactive.preview")
+        })
+        .and_then(|s| s["task_id"].as_str())
+    {
+        return Ok(Json(json!({"task_id":task,"reused":true})));
+    }
+    let dir = tempfile::tempdir().map_err(io_error)?;
+    let file = dir.path().join(format!("{topic}.json"));
+    tokio::fs::write(&file, source).await.map_err(io_error)?;
+    let created = app::production::create(
+        &ws.pool,
+        &ws.root,
+        &id,
+        &file,
+        Some(title),
+        "production",
+        DEFAULT_CHARS,
+        DEFAULT_CHARS,
+        Some(AIE),
+    )
+    .await
+    .map_err(usage_error)?;
+    Ok(Json(json!({"task_id":created["task_id"],"reused":false})))
+}

@@ -98,3 +98,6 @@ dialog.project-results{width:min(950px,94vw)}
 .jump button:active:not(:disabled){transform:translateX(-50%)}
 .reply-links .copy-reply{background:none;border:0;color:var(--muted);gap:5px}
 .copy-reply svg{width:14px;height:14px}
+.experiment-options{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:4px 0 12px}
+.experiment-options button{background:#ecf6ef;color:var(--green);border:0;border-radius:18px;font-size:13px;padding:6px 10px;gap:3px}
+.experiment-options svg{width:14px;height:14px}

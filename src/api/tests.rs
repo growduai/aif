@@ -1282,6 +1282,21 @@ async fn aie_flow() {
         json_call(&app, &format!("{base}/production-pipelines"), Value::Null).await,
         json!(["aie:interactive"])
     );
+    call(
+        &app,
+        &format!("{base}/experiments/unknown"),
+        Some(vec![]),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let other = self::person(&app).await;
+    call(
+        &app,
+        &format!("{other}/experiments/copy"),
+        Some(vec![]),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
     let upload = |file: &str, doc: &str| {
         app.clone().oneshot(Request::builder().uri(format!("{base}/tasks/production")).method("POST").header("host",HOST).header("origin",format!("http://{HOST}")).header("x-aif","1").header("content-type","multipart/form-data; boundary=b").body(Body::from(format!("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file}\"\r\n\r\n{doc}\r\n--b\r\nContent-Disposition: form-data; name=\"pipeline\"\r\n\r\naie:interactive\r\n--b--\r\n"))).unwrap())
     };
@@ -1301,6 +1316,9 @@ async fn aie_flow() {
         serde_json::from_slice(&to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(created["task_state"], "ReviewRequired", "{created}");
     let tid = created["task_id"].as_str().unwrap();
+    let existing = json_call(&app, &format!("{base}/experiments/copy"), json!({})).await;
+    assert_eq!(existing["task_id"], tid);
+    assert_eq!(existing["reused"], true);
     let task = format!("{base}/tasks/{tid}");
     let detail = json_call(&app, &task, Value::Null).await;
     assert_eq!(
@@ -1361,6 +1379,21 @@ async fn aie_flow() {
         json_call(&app, &format!("{base}/productions"), Value::Null).await[0]["status"],
         "completed"
     );
+    for name in ["quadratic", "projectile", "copy"] {
+        let route = format!("{base}/experiments/{name}");
+        let created = json_call(&app, &route, json!({})).await;
+        assert_eq!(created["reused"], false);
+        let again = json_call(&app, &route, json!({})).await;
+        assert_eq!(again["reused"], true);
+        assert_eq!(again["task_id"], created["task_id"]);
+        let detail = json_call(
+            &app,
+            &format!("{base}/tasks/{}", created["task_id"].as_str().unwrap()),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(detail["review"]["status"], "pending");
+    }
 }
 
 #[test]

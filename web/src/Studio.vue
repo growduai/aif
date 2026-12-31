@@ -230,6 +230,29 @@ async function switchChat(next = '') {
   messages.value = rows; scroll(true)
 }
 onMounted(() => run(async () => { await refresh(true); await switchChat(props.startChat) }))
+const experiments = [
+  {key:'copy',name:'写时复制',match:/写时复[制製]|写时拷贝|copy[ -]on[ -]write|\bcow\b/i},
+  {key:'quadratic',name:'二次函数',match:/二次函数|抛物线|quadratic/i},
+  {key:'projectile',name:'平抛运动',match:/平抛|水平抛出|projectile/i},
+]
+const experimentReady=ref(false)
+onMounted(async()=>{
+  try {experimentReady.value=(await api<string[]>(path+'/production-pipelines')).includes('aie:interactive')}
+  catch { experimentReady.value=false }
+})
+function suggestions(text:string){
+  if(!experimentReady.value)return []
+  const matched=experiments.filter(item=>item.match.test(text))
+  return matched.length || !/互动实验|交互实验/.test(text) ? matched : experiments
+}
+const suggestedExperiments=computed(()=>suggestions(draft.value))
+function launchExperiment(topic:string){
+  run(async()=>{
+    const result=await api<{task_id:string}>(path+'/experiments/'+topic,{})
+    if(!result.task_id)throw Error('实验暂未生成，请查看制作记录。')
+    openCard('制作',result.task_id)
+  })
+}
 function send() {
   const message = draft.value.trim()
   if (!message || !modelKnown.value) return
@@ -384,6 +407,7 @@ function download() {
                   <button v-if="msg.tools?.some(t=>t.startsWith('code.'))" @click="viewProjects">查看项目文件</button>
                   <button v-if="msg.tools?.includes('capability.propose')" @click="navigate('记录')">查看待确认任务</button>
                   <button v-if="msg.tools?.includes('memory.propose')" @click="learningPanel='memories';navigate('成长')">审核记忆</button>
+                  <button v-for="item in suggestions(messages[index-1]?.content||'')" :key="item.key" @click="launchExperiment(item.key)">打开{{item.name}}实验</button>
                   <button class="copy-reply" @click="copyReply(index,msg.content)"><Copy/>{{copied===index?'已复制':'复制'}}</button>
                   <details><summary>使用这条回复</summary>
                     <button @click="planFrom(index)">转为工作目标</button>
@@ -400,6 +424,10 @@ function download() {
           </div>
           <div class="composer">
             <textarea ref="inputBox" v-model="draft" :disabled="busy" maxlength="16000" rows="2" aria-label="消息" placeholder="描述你的目标，或告诉我哪里需要改进…" @keydown="onKey"></textarea>
+            <div v-if="suggestedExperiments.length" class="experiment-options">
+              <small>本地实验模板</small>
+              <button v-for="item in suggestedExperiments" :key="item.key" type="button" :disabled="busy" @click="launchExperiment(item.key)">{{item.name}}<ChevronRight/></button>
+            </div>
             <div class="row"><Box/>
               <select aria-label="模型" v-model="model" :disabled="!!cid || busy">
                 <option value="mock">离线回声</option><option v-for="m in home.models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.model }}</option>
