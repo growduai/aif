@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Check, History, Upload } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Check, History, Upload, AudioLines, Image, Badge, Film, Save, RefreshCw, CloudUpload, Sparkles } from 'lucide-vue-next'
 import { date, explain, request, type Detail, type Operation, type Person, type Studio, type TaskDetail as TaskDetailData } from './api'
 import TaskDetail from './TaskDetail.vue'
 
-const props = defineProps<{ identity?:boolean; initial?:string; person: Person; detail: Detail; reload: () => Promise<void> }>()
-const emit = defineEmits<{ busy: [value: boolean];role:[key:string] }>()
+const props = defineProps<{ initialTask?:string;identity?:boolean; initial?:string; person: Person; detail: Detail; reload: () => Promise<void> }>()
+const emit = defineEmits<{ opened:[];busy: [value: boolean];role:[key:string] }>()
 const id = props.person.person_id, path = `people/${id}`
 const data = ref<Studio>(), busy = ref(false), error = ref(''), notice = ref('')
 type Role = keyof typeof labels
@@ -40,12 +40,51 @@ const accept: Record<Role,string> = { voice: '.wav,.mp3', portrait: '.png,.jpg,.
 const groups:{name:string;roles:Role[]}[]=[
   {name:'声音',roles:['voice']},{name:'图像',roles:['portrait']},
   {name:'品牌',roles:['brand','logo']},{name:'视频',roles:['intro','outro','presenter']}]
+const groupIcons=[AudioLines,Image,Badge,Film]
+const tones=['violet','blue','orange','rose']
+const saving=ref(false),updating=ref(false)
+const wave=ref<number[]>([])
+async function getWave(blob:Blob){
+  wave.value=[]
+  if(blob.size>8*1024*1024 || typeof OfflineAudioContext==='undefined')return
+  try{
+    const sound=await new OfflineAudioContext(1,1,16000).decodeAudioData(await blob.arrayBuffer())
+    const points=sound.getChannelData(0)
+    const peaks=Array.from({length:72},(_,k)=>{
+      let peak=0
+      for(let i=Math.floor(k*points.length/72);i<Math.floor((k+1)*points.length/72);i++)peak=Math.max(peak,Math.abs(points[i]))
+      return peak
+    })
+    const top=Math.max(.001,...peaks)
+    wave.value=peaks.map(v=>Math.max(3,Math.round(56*v/top)))
+  }catch{ /* Native audio controls remain available. */ }
+}
+const fileError=ref('')
+function chooseFile(selected?:File){
+  if(!selected||busy.value)return
+  file.value=undefined
+  if(pick.value)pick.value.value=''
+  fileError.value=''
+  clear()
+  if(!selected.size){fileError.value='文件为空，请重新选择。';return}
+  if(!accept[role.value].split(',').some(ext=>selected.name.toLowerCase().endsWith(ext))){
+    fileError.value='支持的格式为 '+accept[role.value];return
+  }
+  if(selected.size>64*1024*1024){fileError.value='请选择不超过 64 MiB 的文件。';return}
+  brandInput.value=''
+  file.value=selected
+}
 const group=computed(()=>groups.find(g=>g.roles.includes(role.value))!)
 const sourceMode=ref<'local'|'generate'>('local')
 const brandText=ref(''),brandInput=ref('')
-function chooseRole(key:Role){role.value=key;importRole.value=key;emit('role',key);sourceMode.value='local';clear()}
+function chooseRole(key:Role){updating.value=false;role.value=key;importRole.value=key;emit('role',key);sourceMode.value='local';clear()}
 const step = computed(() => data.value?.steps[role.value])
-const ready = computed(() => data.value?.confirmed === 6)
+const pending=computed(()=>groups.flatMap(g=>g.roles).filter(k=>{
+  const item=data.value?.steps[k]
+  return !item?.valid && (k!=='presenter'||!!item?.candidate)
+}))
+const ready = computed(() => !!data.value && pending.value.length===0)
+watch(ready,ok=>{if(!ok)saving.value=false})
 const models = computed(() => (data.value?.providers.find(p => p.id === provider.value)?.models as Record<string,string> | undefined)?.[channel[importRole.value]]?.split(',').filter(Boolean) || [])
 const options = computed(() => data.value?.providers.filter((p: Studio['providers'][number]) => p.models[channel[importRole.value]] && !p.issues?.length) || [])
 function clear() { error.value = ''; notice.value = '' }
@@ -79,10 +118,18 @@ async function preview() {
   const c = step.value?.candidate
   if (!c) return
   const blob = await (await request(`${path}/studio/${role.value}/preview?candidate=${c}`)).blob()
+  if(role.value==='voice')await getWave(blob)
   if(role.value==='brand')brandText.value=await blob.text()
   url.value = URL.createObjectURL(blob)
 }
-onMounted(() => run(async () => { await load(); if(props.identity)await preview() }))
+onMounted(() => run(async () => { await load()
+  if(props.identity)await preview()
+  if(props.initialTask){
+    openTask.value=props.initialTask
+    emit('opened')
+    await nextTick()
+    window.scrollTo(0,0)
+  } }))
 watch(role, () => run(preview))
 onBeforeUnmount(() => { if (url.value) URL.revokeObjectURL(url.value) })
 function confirm() {
@@ -106,6 +153,7 @@ const referenceChoices = computed(() => {
   return allowed.filter(k => Array.isArray(supported) && supported.includes(k) && data.value?.steps[k].valid)
 })
 watch(importRole, () => {
+  fileError.value=''
   provider.value = model.value = prompt.value = brandInput.value = ''
   file.value = undefined
   if (pick.value) pick.value.value = ''
@@ -121,7 +169,7 @@ function generateCandidate() {
   run(async () => {
     role.value = selected
     await apply(path + '/studio/generate', {role:selected, recipe, allow_remote:true})
-    notice.value = '已生成' + labels[selected] + '候选，请预览后确认。'
+    updating.value=false; notice.value = '已生成' + labels[selected] + '候选，请预览后确认。'
   })
 }
 function importCandidate() {
@@ -144,7 +192,7 @@ function importCandidate() {
     await apply(`${path}/studio/import`, form)
     role.value = importRole.value; file.value = undefined
     if (pick.value) pick.value.value = ''
-    notice.value = `已导入${labels[role.value]}候选，请预览后确认。`
+    updating.value=false;brandInput.value='';notice.value = `已导入${labels[role.value]}候选，请预览后确认。`
   })
 }
 function createArticle() {
@@ -220,9 +268,9 @@ function resumeProduction(pid: string) {
   })
 }
 function save() {
-  run(async () => { await apply(`${path}/studio/save`, { message: note.value }); note.value = ''; notice.value = '已保存人物提交。' })
+  run(async () => { await apply(`${path}/studio/save`, { message: note.value }); note.value = ''; saving.value=false;notice.value = '人物版本已保存，制作时将自动使用。' })
 }
-function onPick(e: Event) { file.value = (e.target as HTMLInputElement).files?.[0] }
+function onPick(e: Event) { chooseFile((e.target as HTMLInputElement).files?.[0]) }
 const states: Record<string,string> = { Running: '进行中', Paused: '已暂停', NeedsHuman: '待人工处理', ReviewRequired: '待审核', Completed: '已完成', Failed: '失败', Cancelled: '已取消' }
 function state(s: unknown) { return states[s as string] || s }
 const stages: Record<string,string> = { script: '口播', narration: '配音', storyboard: '分镜', render: '渲染', review: '成片复核', exported: '已导出' }
@@ -231,57 +279,82 @@ function stage(s: unknown) { return stages[s as string] || s }
 </script>
 
 <template>
-  <div class="workshop">
+  <div class="workshop" :class="{materials:identity}">
     <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
     <template v-if="identity">
-    <div class="row"><h2>人物身份 <small v-if="data">{{ data.confirmed }} / {{ data.total }} 项已确认</small></h2><span class="spacer"></span>
-      <form v-if="ready || data?.saved" class="row" @submit.prevent="save"><input aria-label="版本说明" v-model="note" required maxlength="200" placeholder="版本说明"><button class="primary" :disabled="busy || !ready || !note.trim()">保存人物提交</button></form>
+    <div class="inner-head">
+      <div><div class="inner-title"><h2>人物素材</h2><span v-if="data" class="pill" :class="ready?'ok':'warn'">{{data.confirmed}} / {{data.total}} 项已确认</span></div>
+        <p v-if="data && pending.length">还需确认{{pending.map(k=>labels[k]).join('、')}}，确认后即可保存。</p>
+        <p v-else-if="data">制作时会自动使用已保存的人物版本。</p>
+      </div>
+      <button class="primary" :disabled="busy||!ready" @click="saving=!saving"><Save/>保存人物版本</button>
     </div>
-    <p>各项可单独更新、确认和选回历史版本。保存人物版本后供制作使用。</p>
+    <form v-if="saving" class="row surface save-form" @submit.prevent="save">
+      <input aria-label="版本说明" v-model="note" required maxlength="200" placeholder="这次调整了什么？例如，更换片头">
+      <button type="button" :disabled="busy" @click="saving=false">取消</button>
+      <button class="primary" :disabled="busy || !ready || !note.trim()">确认保存</button>
+    </form>
     <div class="steps">
-      <button v-for="g in groups" :key="g.name" :disabled="busy" :aria-current="g.name===group.name" @click="chooseRole(g.roles[0])">{{g.name}}</button>
-    </div>
-    <div class="row" v-if="group.roles.length>1">
-      <button v-for="key in group.roles" :key="key" :disabled="busy" :aria-current="role===key" @click="chooseRole(key)">
-        <Check v-if="data?.steps[key]?.valid"/>{{labels[key]}}{{key==='presenter'?'（可选）':''}}
+      <button v-for="(g,i) in groups" :key="g.name" :disabled="busy" :aria-current="g.name===group.name" :aria-label="g.name" @click="chooseRole(g.roles[0])">
+        <span class="glyph" :class="tones[i]"><component :is="groupIcons[i]"/></span>
+        <span>{{g.name}}<small>{{!g.roles.some(k=>pending.includes(k))?'已确认':'待完善'}}</small></span>
+        <Check v-if="g.name===group.name"/>
       </button>
     </div>
-    <section v-if="step" class="panel">
+    <section v-if="step" class="surface">
+      <div class="segments" v-if="group.roles.length>1">
+        <button v-for="key in group.roles" :key="key" :disabled="busy" :aria-pressed="role===key" @click="chooseRole(key)">
+          <Check v-if="data?.steps[key]?.valid"/>{{labels[key]}}{{key==='presenter'?'（可选）':''}}
+        </button>
+      </div>
       <div class="pair">
-        <div class="stage">
+        <div class="stage" :class="'preview-'+role">
           <h2 v-if="url && role==='brand'">{{brandText}}</h2>
-          <img v-else-if="url && (role==='portrait'||role==='logo')" :src="url" alt="候选预览">
-          <video v-else-if="url && role!=='voice'" :src="url" controls muted></video>
-          <audio v-else-if="url" :src="url" controls></audio>
-          <p v-else>还没有候选，可在下方导入文件或生成。</p>
+          <img v-else-if="url && (role==='portrait'||role==='logo')" :src="url" :alt="labels[role]+'预览'">
+          <video v-else-if="url && role!=='voice'" :src="url" controls playsinline></video>
+          <template v-else-if="url">
+            <div v-if="wave.length" class="wave" aria-hidden="true"><i v-for="(v,i) in wave" :key="i" :style="{height:v+'px'}"></i></div>
+            <AudioLines v-else/>
+            <audio :src="url" controls aria-label="试听当前声音"></audio>
+          </template>
+          <p v-else>{{busy?'正在加载…':'暂无'+labels[role]}}</p>
         </div>
-        <div>
-          <h3>{{ labels[role] }} · {{ step.candidate ? step.valid ? '已确认' : step.confirmed ? '需要重新确认' : '待确认' : '待添加' }}</h3>
+        <div class="flow material-info">
+          <div class="inner-title"><h2>{{labels[role]}}</h2><span class="pill" :class="step.valid?'ok':'warn'">{{step.candidate ? step.valid?'已确认':step.confirmed?'需要重新确认':'待确认':'待添加'}}</span></div>
+          <p v-if="!step.candidate">选择已有文件导入，预览后再确认使用。</p>
           <dl v-if="step.candidate">
             <dt>来源</dt><dd>{{ step.imported ? '本地导入' : '供应商生成' }} · {{ step.recipe?.provider }} / {{ step.recipe?.model }}</dd>
             <dt v-if="step.recipe?.voice_id">音色</dt><dd v-if="step.recipe?.voice_id">{{ step.recipe?.voice_id }}</dd>
-            <dt>配方</dt><dd class="prompt">{{ step.recipe?.prompt }}</dd>
+            <dt>说明</dt><dd class="prompt">{{ step.recipe?.prompt }}</dd>
             <dt v-if="Object.keys(step.sources ?? {}).length">引用</dt><dd v-if="Object.keys(step.sources ?? {}).length">{{ Object.keys(step.sources ?? {}).map(k => labels[k as keyof typeof labels]).join('、') }}</dd>
           </dl>
-          <button class="primary" :disabled="busy || !step.candidate || step.valid" @click="confirm">确认此候选</button>
-          <div v-if="data?.history[role]?.length" class="list"><small><History/> 历史候选</small>
-            <div v-for="c in data.history[role]" :key="c.candidate" class="row"><small>{{ c.candidate.slice(-6) }}</small>{{ c.recipe?.model }}<span class="spacer"></span>
-              <button :disabled="busy || c.candidate===step.candidate" @click="select(c.candidate)">选回</button></div>
+          <div class="inner-controls" v-if="step.candidate">
+            <button v-if="!step.valid" class="primary" :disabled="busy" @click="confirm">确认使用</button>
+            <button :disabled="busy" @click="updating=!updating"><RefreshCw/>{{updating?'收起更新':'更换'+labels[role]}}</button>
           </div>
+          <details v-if="data?.history[role]?.length"><summary><History/> 历史候选 · {{data.history[role].length}}</summary>
+            <div v-for="c in data.history[role]" :key="c.candidate" class="row"><small>{{ c.candidate.slice(-6) }}</small>{{ c.recipe?.prompt || c.recipe?.model }}<span class="spacer"></span>
+              <button :disabled="busy || c.candidate===step.candidate" @click="select(c.candidate)">选回</button>
+            </div>
+          </details>
         </div>
       </div>
-      <h3>更新{{labels[role]}}</h3>
-      <div class="row">
-        <button :disabled="busy" :aria-current="sourceMode==='local'" @click="sourceMode='local'">本地上传</button>
-        <button v-if="role!=='brand' && role!=='presenter'" :disabled="busy" :aria-current="sourceMode==='generate'" @click="sourceMode='generate'">模型生成</button>
-      </div>
+      <div v-if="updating||!step.candidate" class="footline flow">
+        <div class="inner-controls">
+          <h3>{{step.candidate?'更换':'添加'}}{{labels[role]}}</h3>
+          <div class="segments">
+            <button :disabled="busy" :aria-pressed="sourceMode==='local'" @click="sourceMode='local'"><Upload/>本地上传</button>
+            <button v-if="role!=='brand' && role!=='presenter'" :disabled="busy" :aria-pressed="sourceMode==='generate'" @click="sourceMode='generate'"><Sparkles/>模型生成</button>
+          </div>
+        </div>
       <form v-if="sourceMode==='local'" @submit.prevent="importCandidate">
         <p>仅保存在本机，请使用本人或已获授权的素材。{{accept[role]}} · 最大 64 MiB</p>
         <p v-if="role==='voice'">真人录音可作为声音样本保存和试听。上传样本不会自动克隆声音。</p>
-        <fieldset class="row wrap" :disabled="busy">
-          <input v-if="role==='brand'" v-model="brandInput" maxlength="40" aria-label="品牌名称" placeholder="输入品牌名或选择文本文件">
+        <fieldset class="upload-grid" :disabled="busy">
+          <input v-if="role==='brand'" v-model="brandInput" @input="file=undefined;fileError=''" maxlength="40" aria-label="品牌名称" placeholder="输入品牌名或选择文本文件">
           <input hidden ref="pick" type="file" :accept="accept[role]" @change="onPick">
-          <button type="button" @click="pick?.click()"><Upload/> {{file?.name||'选择文件'}}</button>
+          <button type="button" class="drop" @dragover.prevent @drop.prevent="chooseFile($event.dataTransfer?.files[0])" @click="pick?.click()"><CloudUpload/>{{file?.name||'选择文件或拖到这里'}}</button>
+          <p v-if="fileError" role="alert" style="width:100%">{{fileError}}</p>
           <input aria-label="来源说明" v-model="prompt" maxlength="2000" placeholder="来源说明（可选）">
           <button class="primary" :disabled="!file && !(role==='brand'&&brandInput.trim())">导入候选</button>
         </fieldset>
@@ -299,12 +372,14 @@ function stage(s: unknown) { return stages[s as string] || s }
         </template>
         </fieldset>
       </form>
+      </div>
     </section>
     </template>
     <section v-else class="panel">
+      <div v-show="!openTask">
       <p v-if="data?.saved">使用 {{person.display_name}} 已保存的声音、形象、品牌、标识和片头片尾。</p>
       <p v-else>请先在「素材」确认并保存人物身份。</p>
-      <h3>制作记录</h3>
+      <template v-if="pipelines.length || productions.length"><h3>制作记录</h3>
       <form v-if="pipelines.length" class="row wrap article" @submit.prevent="createProduction">
         <select v-if="pipelines.length > 1" aria-label="制作流水线" v-model="pipeline">
           <option disabled value="">请选择制作流水线</option>
@@ -341,6 +416,7 @@ function stage(s: unknown) { return stages[s as string] || s }
         </section>
       </div>
         <p v-if="!productions.length">暂无制作记录。{{ pipelines.length ? '在上方新建制作。' : '请为当前人物加载已启用并授权的口播审核流水线。' }}</p></div>
+      </template>
       <section v-if="lessons" class="box">
         <h3>用已审母稿制作图文和视频</h3>
         <p>仅列出已关联原声和视频的母稿。本地制作 PDF、讲解视频、配音和字幕。重新制作会保留旧任务，成片需人工审核。</p>
@@ -356,8 +432,10 @@ function stage(s: unknown) { return stages[s as string] || s }
           <button class="primary" :disabled="busy || !articleFiles?.length">新建图文任务</button>
           <small>一篇 .md 或 .txt，可带最多 20 张图。生成的图文包和预览会作为产物出现，等待审核。</small>
       </form>
-      <div class="list"><button v-for="t in tasks" :key="t.task_id as string" class="row task-row" :aria-current="openTask===t.task_id" @click="openTask = openTask===t.task_id ? '' : (t.task_id as string)"><small>{{ t.title }}</small>{{ state(t.state) }}{{ t.stop_reason ? ' · ' + t.stop_reason : '' }}<span class="spacer"></span><small>{{ (t.task_id as string).slice(-8) }}</small></button>
+      <div class="list"><button v-for="t in tasks" :key="t.task_id as string" class="row task-row" :aria-current="openTask===t.task_id" @click="openTask = openTask===t.task_id ? '' : (t.task_id as string)"><small>{{ t.title }}</small>{{state(t.state)}}<span class="spacer"></span><small>{{ (t.task_id as string).slice(-8) }}</small></button>
         <p v-if="!tasks.length">暂无任务。可在此创建图文任务，或前往「工作」新建目标。</p></div>
+      </div>
+      <div id="open-review"></div>
       <TaskDetail v-if="openTask" :key="openTask" :person="id" :task="openTask" @busy="busy=$event" @close="openTask=''" @changed="reloadLists" @open="openTask = $event" />
     </section>
   </div>
@@ -390,4 +468,36 @@ dt { color: #456459 } dd { margin: 0; overflow-wrap: anywhere }
 form.row input:not([type=file]) { flex: 1 1 160px; width: auto; min-width: 120px }
 form.row select { width: auto; flex: none }
 @media (max-width: 800px) { .steps { grid-template-columns: repeat(2, minmax(0,1fr)) } .pair { grid-template-columns: 1fr } .workshop { padding: 20px } }
+.materials{padding:0;max-width:none;border:none;background:none;margin:0}
+.materials h3{margin:0}
+.materials .steps{gap:14px}
+.materials .steps button{flex-direction:row;gap:12px;justify-content:start;text-align:left;padding:16px;border:1px solid var(--line);border-radius:14px;font-size:16px}
+.materials .steps button[aria-current=true]{border-color:#25846c;background:#f5fffb;box-shadow:inset 0 0 0 1px #25846c}
+.materials .steps button>svg{margin-left:auto}
+.materials .steps .glyph svg{color:inherit}
+.materials .steps small{font-size:12px;color:var(--muted)}
+.materials .stage{min-height:230px;background:#f0f5f4}
+.materials .preview-portrait,.materials .preview-logo{background:radial-gradient(#cbdad5 1px, transparent 1px) center / 12px 12px,#f3f7f6}
+.materials .preview-voice{flex-direction:column;gap:24px;background:linear-gradient(130deg,#e5f5f0,#ebebfb);padding:24px}
+.preview-voice audio{width:min(100%,410px)}
+.wave{display:flex;align-items:center;justify-content:center;gap:3px;width:94%;height:60px}
+.wave i{height:8px;width:4px;background:#477c86;border-radius:4px}
+.materials .preview-brand{background:#183d36;color:#fff;letter-spacing:.05em;padding:20px}
+.materials .preview-brand h2{font-size:32px;overflow-wrap:anywhere}
+.materials .pair{align-items:center;margin:0;gap:32px}
+.materials .segments+.pair{margin-top:20px}
+.materials dl{margin:4px 0;grid-template-columns:auto minmax(0,1fr);gap:12px 24px}
+.materials .material-info{overflow-wrap:anywhere}
+.materials fieldset{padding:0;margin:12px 0;border:0;min-width:0;width:100%}
+.materials fieldset select,.materials fieldset input{max-width:100%;width:auto;flex:1 1 150px}
+.materials fieldset input[type=checkbox]{flex:none}
+.materials summary svg{vertical-align:middle}
+.materials .upload-grid{display:flex;flex-wrap:wrap;gap:12px}
+.drop{width:100%;border:dashed 1px #82b8a8;border-radius:12px;background:#f4faf7;color:var(--green);padding:25px;overflow-wrap:anywhere}
+.save-form input{flex:1 1 220px}
+@media(max-width:800px){.materials .steps{gap:8px}.materials .steps button{padding:10px;gap:8px;font-size:14px}.materials .pair{gap:16px;grid-template-columns:minmax(0,1fr)}.materials .stage{min-height:170px}.materials .stage img{max-height:250px}}
+@media(max-width:380px){
+  .materials .steps .glyph{width:30px;height:32px}
+  .materials .steps button>svg{display:none}
+}
 </style>

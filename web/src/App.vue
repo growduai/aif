@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PersonDetails from './PersonDetails.vue'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
-import { ArrowUpRight, Box, ChevronLeft, CirclePlus, FolderOpen, MessageCircle, Plus, Puzzle, Search, SlidersHorizontal, Upload, X } from 'lucide-vue-next'
+import { History, ArrowUpRight, Box, ChevronLeft, CirclePlus, FolderOpen, MessageCircle, Plus, Puzzle, Search, SlidersHorizontal, Upload, X } from 'lucide-vue-next'
 import { api, request, date, explain, portrait, type Home, type Person } from './api'
 import Studio from './Studio.vue'
 import Capabilities from './Capabilities.vue'
@@ -49,7 +49,20 @@ async function load() {
   home.value=data
 }
 onMounted(() => load().catch(e => error.value = explain(e)))
-function enter(id: string) { selected.value = id; page.value = ''; error.value = ''; filter.value = '' }
+const recent=computed(()=> {
+  const seen=new Set<string>()
+  return (home.value?.sessions||[]).filter(s=>{
+    if(seen.has(s.person_id))return false
+    seen.add(s.person_id)
+    return true
+  }).slice(0,6)
+})
+const startChat=ref('')
+const studio=ref<InstanceType<typeof Studio>>()
+function canLeave(){
+  return !studio.value?.hasDraft || confirm('离开工作台将丢失未发布的人格草稿。确定离开吗？')
+}
+function enter(id: string, conversation='') { if(!canLeave())return; startChat.value=conversation; selected.value = id; page.value = ''; error.value = ''; filter.value = '' }
 async function submit() {
   if (busy.value) return
   busy.value = true; error.value = ''
@@ -76,20 +89,20 @@ function sessions(id: string) { return home.value!.sessions.filter(c => c.person
     <span class="divider"></span>
     <button v-if="active && page!=='capabilities'" class="plain" :disabled="busy" @click="enter('')"><ChevronLeft/> 我的数字人</button>
     <button v-if="page==='capabilities'" class="plain" :disabled="busy" @click="page=''"><ChevronLeft/> 返回</button>
-    <span v-else class="caption">数字人工作台</span>
+    <span v-else-if="!active" class="caption">数字人工作台</span>
     <span class="spacer"></span>
     <span class="workspace" v-if="home"><i></i> 本机 · {{ home.workspace }}</span>
-    <button class="plain" :disabled="busy || !home" @click="page='capabilities'; error=''"><Puzzle/> 能力管理</button>
+    <button class="plain" :disabled="busy || !home" @click="canLeave() && (page='capabilities', error='')"><Puzzle/> 能力管理</button>
     <button class="plain" :disabled="busy || !home" @click="open('models')"><SlidersHorizontal/> 模型设置</button>
   </div></header>
   <main class="wrap">
     <p role="alert" v-if="error && !mode">{{ error }}</p>
     <p v-if="!home && !error">正在打开工作区…</p>
     <Capabilities v-if="page==='capabilities' && home" @back="page=''" />
-    <Studio v-else-if="active && home" :key="selected" :home="home" :person="active" :reload="load" @busy="busy=$event" @models="open('models')" />
+    <Studio ref="studio" v-else-if="active && home" :key="selected" :start-chat="startChat" :home="home" :person="active" :reload="load" @busy="busy=$event" @models="open('models')" />
     <section v-else-if="home" class="library">
       <div class="row heading">
-        <h1>我的数字人</h1><span class="spacer"></span>
+        <div><h1>我的数字人</h1><p v-if="home.people.length">共 {{ home.people.length }} 位 · {{ home.sessions.length }} 个对话</p></div><span class="spacer"></span>
         <button @click="open('import')"><Upload/> 导入</button>
         <button class="primary" @click="open('create')"><Plus/> 新建数字人</button>
       </div>
@@ -107,21 +120,38 @@ function sessions(id: string) { return home.value!.sessions.filter(c => c.person
         </button></div>
       </template>
       <template v-else>
-        <div class="row tools"><span>{{ home.people.length }} 位数字人</span><span class="spacer"></span>
-          <label class="search"><Search/><input type="search" placeholder="搜索名字或简介" aria-label="搜索数字人" v-model="filter"></label>
-        </div>
-        <div class="grid">
-          <button class="card" v-for="p in people" :key="p.person_id" @click="enter(p.person_id)">
-            <img :src="p.avatar || portrait(p.display_name)" alt="">
-            <div class="card-body"><h2>{{ p.display_name }} <ArrowUpRight/></h2>
-              <p>{{ p.bio || '还没有填写简介' }}</p>
-              <small v-if="p.completion"><i class="dot" :class="{ full: p.completion.done === p.completion.total }"></i> 基础构成 {{ p.completion.done }} / {{ p.completion.total }}{{ p.completion.next ? ' · 下一步 ' + p.completion.next : '' }}</small>
-              <small><MessageCircle/> {{ sessions(p.person_id).length }} 个对话 <span class="spacer"></span>
-                {{ sessions(p.person_id)[0] ? date(sessions(p.person_id)[0].updated_at) : '尚未对话' }} · {{ p.person_id.slice(-5) }}</small>
+        <div class="library-layout">
+          <section>
+            <div class="row tools">
+              <h2>人物列表</h2><span class="spacer"></span>
+              <label class="search"><Search/><input type="search" placeholder="搜索名字或简介" aria-label="搜索数字人" v-model="filter"></label>
             </div>
-          </button>
+            <div class="people-grid">
+              <button class="card person-card" v-for="p in people" :key="p.person_id" @click="enter(p.person_id)">
+                <span class="scenery"><span class="life"><i class="dot" :class="{full:p.lifecycle_state==='active'}"></i>{{p.lifecycle_state==='active'?'使用中':p.lifecycle_state==='paused'?'已停用':'已归档'}}</span></span>
+                <div class="card-body">
+                  <img :src="p.avatar || portrait(p.display_name)" alt="">
+                  <h2>{{ p.display_name }} <ArrowUpRight/></h2>
+                  <p>{{ p.bio || '还没有填写简介' }}</p>
+                  <div v-if="p.completion" class="completeness">
+                    <span>{{p.completion.next?'下一步 · 完善'+p.completion.next:'基础信息已完善'}} <b>{{p.completion.done}} / {{p.completion.total}}</b></span>
+                    <progress :value="p.completion.done" :max="p.completion.total"></progress>
+                  </div>
+                  <small><MessageCircle/> {{ sessions(p.person_id).length }} 个对话 <span class="spacer"></span>#{{ p.person_id.slice(-5) }}</small>
+                </div>
+              </button>
+            </div>
+            <p v-if="!people?.length" class="empty">没有匹配的数字人。<button @click="filter=''">清空搜索</button></p>
+          </section>
+          <section class="recent surface">
+            <h2><History/> 最近对话</h2>
+            <button v-for="s in recent" :key="s.conversation_id" @click="enter(s.person_id,s.conversation_id)">
+              <MessageCircle/><span><strong>{{home.people.find(p=>p.person_id===s.person_id)?.display_name}} · 继续对话</strong>
+              <small>{{s.title && s.title!=='未命名对话'?s.title+' · ':''}}{{date(s.updated_at)}}</small></span>
+            </button>
+            <p v-if="!home.sessions.length">选择一位数字人开始对话，最近的记录会出现在这里。</p>
+          </section>
         </div>
-        <p v-if="!people?.length" class="empty">没有匹配的数字人。</p>
       </template>
     </section>
   </main>

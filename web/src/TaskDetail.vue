@@ -143,6 +143,7 @@ onMounted(() => run(async () => {
   data.value = await (await request(`people/${props.person}/tasks/${props.task}`)).json()
   body.value = data.value?.review?.body || ''
 }))
+const fileNames:Record<string,string>={video:'讲解视频',document:'文章',pdf:'阅读文档',cover:'封面',image:'配图',audio:'配音',narration:'解说稿',storyboard:'分镜',subtitle:'字幕'}
 function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'null' ? (s.length > 120 ? s.slice(0, 120) + '…' : s) : '' }
 </script>
 
@@ -155,7 +156,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
     <template v-if="data">
       <p v-if="data.task.stop_reason && ['Paused', 'NeedsHuman', 'Failed'].includes(state)" class="stop">停止原因：{{ data.task.stop_reason }}</p>
       <p v-if="data.task.goal" class="goal">{{ data.task.goal }}</p>
-      <h4>步骤</h4>
+      <details :open="can('resolve') || !data.artifacts.length"><summary>执行步骤与校验记录</summary>
       <ol class="steps-list">
         <li v-for="s in data.task.steps" :key="s.step_id"><code>{{ s.ordinal }}</code><strong>{{ s.kind }}</strong><span :class="['badge', s.status]">{{ s.status }}</span>
           <small v-if="summary(s.verify_result)">校验 {{ summary(s.verify_result) }}</small><small v-else-if="summary(s.output_refs)">产物 {{ summary(s.output_refs) }}</small>
@@ -170,15 +171,20 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
           <div class="row"><button class="primary" :disabled="busy" @click="runResolve">确认已执行并回填</button><button :disabled="busy" @click="resolveFor = ''">取消</button></div>
         </li>
         <li v-if="!data.task.steps.length" class="none">还没有步骤记录。</li>
-      </ol>
+      </ol></details>
       <template v-if="data.artifacts.length">
-        <h4>产物</h4>
+        <h4>交付文件 · {{data.artifacts.length}}</h4>
+        <div class="view-actions">
+          <template v-for="a in data.artifacts" :key="a.step+a.index">
+            <button v-if="a.kind==='video' || (a.kind==='document' && a.path.endsWith('.md'))" @click="openArtifact(a,false)" :disabled="busy">{{a.kind==='video'?'播放视频':'阅读文章'}}</button>
+          </template>
+        </div>
         <div v-if="media||reading"><button @click="closeMedia">收起预览</button>
           <article v-if="reading" class="markdown" style="max-height:65vh;overflow:auto" v-html="reading"></article>
           <video v-else-if="mediaKind==='video'" :src="media" controls style="width:100%"></video>
           <iframe v-else title="阅读文档" :src="media" style="width:100%;height:65vh"></iframe></div>
         <ul class="artifacts">
-          <li v-for="a in data.artifacts" :key="a.step + a.index"><code>{{ a.kind }}</code><span :title="a.sha256">{{ a.path }}</span>
+          <li v-for="a in data.artifacts" :key="a.step + a.index"><code>{{fileNames[a.kind]||a.kind}}</code><span :title="a.sha256">{{ a.path.split('/').pop() }}</span>
             <button v-if="a.path.endsWith('.md') || ['preview','video','pdf'].includes(a.kind)" @click="openArtifact(a, false)">打开预览</button>
             <button v-else-if="a.kind==='check_report' || a.kind==='publish_receipt'" @click="openArtifact(a, false)">{{ report ? '重新查看' : '查看' }}</button>
             <button v-if="a.kind==='publish_receipt'" @click="queryPublishStatus(a)">查询草稿状态</button>
@@ -246,6 +252,13 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
 </template>
 
 <style scoped>
+.view-actions{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.view-actions button{color:var(--green);background:var(--mint)}
+.task summary{cursor:pointer;font-size:13px;color:var(--muted)}
+.task>.row,.task .artifacts li{flex-wrap:wrap}
+.task .artifacts li span{min-width:80px}
+.task video{max-height:56vh;background:#12231f;border-radius:12px}
+
 .task { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 18px }
 .task h3 { margin: 0 }
 .task h4 { margin: 18px 0 8px; display: flex; align-items: center; gap: 10px }

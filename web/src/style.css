@@ -169,3 +169,67 @@ dialog .list { margin: 0 }
   .hint { font-size: 11px }
 }
 nav { flex-wrap: wrap }
+
+/* Shared surfaces and the person library */
+:root{--green:#116654;--line:#dfe7e5;--muted:#62736f;--mint:#e3f3eb;color:#192f2b;background:#f4f7f6}
+body{min-height:100vh}
+.wrap{width:min(1160px,92vw)}
+header{background:#fff}
+header .bar{height:66px}
+header .workspace{background:#f0f6f3;padding:6px 12px;border-radius:30px}
+button{transition:background .15s,box-shadow .15s,border-color .15s,transform .15s}
+button:active:not(:disabled){transform:translateY(1px)}
+button.primary{box-shadow:0 2px 3px #10332912}
+:is(input,textarea,select):focus{outline:0;border-color:#4b9687;box-shadow:0 0 0 3px #11665415}
+.surface,.person-card,.pane,.chat{background:white;border:1px solid var(--line);border-radius:18px;box-shadow:0 4px 15px #14382c05}
+progress{appearance:none;border:0;border-radius:8px;background:#e6eeeb;overflow:hidden;display:block;width:100%;height:6px}
+progress::-webkit-progress-bar{background:#e6eeeb}
+progress::-webkit-progress-value{background:#219277;border-radius:8px}
+progress::-moz-progress-bar{background:#219277}
+.library{padding-top:10px}
+.library .heading p{font-size:14px;margin-top:6px}
+.library-layout{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(280px,1fr);gap:28px;align-items:start}
+.library-layout h2{font-size:18px}
+.library .tools{color:inherit;margin-bottom:18px}
+.people-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.person-card{position:relative;align-self:start}
+.person-card:hover:not(:disabled){transform:translateY(-3px);border-color:#9fc5b9;box-shadow:0 10px 24px #14382c14}
+.scenery{display:block;position:relative;height:116px;background:#dceee9 url(../art/hills.svg) center/cover}
+.person-card:nth-child(3n+2) .scenery{filter:hue-rotate(44deg)}
+.person-card:nth-child(3n+3) .scenery{filter:hue-rotate(-64deg)}
+.life{display:flex;align-items:center;gap:6px;position:absolute;right:16px;top:14px;padding:4px 10px;font-size:12px;background:#ffffffec;border-radius:20px}
+.person-card .card-body{padding:0 22px 18px;position:relative}
+.person-card img{width:84px;height:84px;object-fit:cover;background:#fff;border:4px solid white;border-radius:50%;margin:-44px 0 12px;box-shadow:0 2px 6px #17342c15}
+.person-card h2{font-size:22px}
+.person-card h2 svg{color:var(--green);width:21px;height:21px}
+.person-card p{height:auto;margin:4px 0 20px}
+.completeness{margin-bottom:18px}
+.completeness span{display:flex;justify-content:space-between;font-weight:400;font-size:13px;color:var(--muted);margin-bottom:8px}
+.completeness b{color:var(--green)}
+.person-card small{padding-top:14px}
+.recent{padding:24px;min-width:0}
+.recent h2{display:flex;gap:10px;align-items:center;margin-bottom:12px}
+.recent h2 svg{color:var(--green)}
+.recent button{width:100%;border:0;border-radius:0;padding:16px 0;justify-content:start;text-align:left;align-items:start}
+.recent button+button{border-top:1px solid var(--line)}
+.recent button>svg{color:#73928b;margin-top:2px}
+.recent span{min-width:0}
+.recent strong,.recent small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recent strong{font-weight:550;line-height:1.6}
+.recent small{margin-top:4px;font-size:12px;font-weight:400}
+.empty button{margin:12px auto}
+.studio>.identity{border-radius:18px;padding:24px 28px;background:linear-gradient(90deg,#e0f2ed 5%,#e0f2ed 36%,transparent 90%),url(../art/hills.svg) right 38%/65% auto no-repeat,#e0f2ed}
+.studio>.identity img{width:76px;height:76px;border:3px solid white;background:white}
+.studio>.identity small{color:#416760}
+.studio>.identity .quick-chat{background:white;color:var(--green);border:1px solid #d3e5dd}
+.studio>details{margin:14px 0}
+.studio>details summary{cursor:pointer;color:var(--green);font-size:14px}
+@media(max-width:980px){.library-layout{grid-template-columns:1fr}.people-grid{grid-template-columns:repeat(auto-fit,minmax(265px,1fr))}.person-card{max-width:420px}}
+@media(max-width:680px){
+  header .bar{height:58px}header .plain{font-size:12px;padding:6px 3px}header .plain svg{display:none}
+  .studio>.identity{padding:16px;gap:10px;background-size:auto,auto 100%}
+  .studio>.identity img{width:52px;height:52px}.quick-chat svg{display:none}
+  .heading>div:first-child{flex-basis:100%;margin-bottom:10px}.library .heading{margin-bottom:20px}
+  .heading .spacer{display:none}.library .tools h2{font-size:16px}
+  .people-grid{grid-template-columns:1fr}.person-card{max-width:none}
+}

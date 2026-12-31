@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 210" preserveAspectRatio="none">
+ <defs>
+  <linearGradient id="sky" x2=".25" y2="1"><stop stop-color="#d4ede6"/><stop offset="1" stop-color="#fff8dc"/></linearGradient>
+  <linearGradient id="hill" x2="1" y2=".3"><stop stop-color="#99c9b4"/><stop offset="1" stop-color="#358c85"/></linearGradient>
+  <pattern id="lines" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><path stroke="white" stroke-opacity=".16" d="M0 0V6"/></pattern>
+ </defs>
+ <path fill="url(#sky)" d="M0 0H640V210H0z"/>
+ <circle fill="#fff9d9" cx="460" cy="83" r="49"/>
+ <path fill="#bcdccf" d="M0 108Q43 62 110 82T228 108C318 95 342 52 405 91S535 137 640 44V210H0"/>
+ <path fill="#81baab" d="M0 88C92 103 103 153 198 147S311 93 420 138Q528 175 640 79V210H0"/>
+ <path fill="url(#hill)" d="M0 130Q130 220 316 153T640 117V210H0"/>
+ <path fill="url(#lines)" d="M0 130Q130 220 316 153T640 117V210H0"/>
+ <path fill="#236e69" d="M0 195C206 130 322 233 490 165Q570 129 640 150V210H0"/>
+ <path fill="#185953" d="M0 165Q143 145 305 210H0M430 210Q568 208 640 157V210"/>
+ <path fill="none" stroke="#346c67" stroke-width="2.3" stroke-linecap="round" d="M339 44q9 0 14 6 4-8 14-9m7 21q6-2 10 2 3-5 9-6M305 62q5-1 9 3 3-5 8-5"/>
+</svg>

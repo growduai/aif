@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { PenLine, Eye, NotebookPen, RotateCcw, CircleCheck, History as HistoryIcon, Archive, UserRoundPen } from 'lucide-vue-next'
 import PersonDetails from './PersonDetails.vue'
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, watch, ref } from 'vue'
 import { ArrowUp, Sprout, BookUser, Box, Clapperboard, Download, GitBranch, History, Images, MessageCircle, Plus, Upload, Blocks, Layers } from 'lucide-vue-next'
 import { api, date, explain, portrait, request, stream, type Detail, type Home, type Message, type Person } from './api'
 import Versions from './Versions.vue'
@@ -13,7 +14,7 @@ import PersonCapabilities from './PersonCapabilities.vue'
 import Overview from './Overview.vue'
 import { render } from './render'
 
-const props = defineProps<{ home: Home; person: Person; reload: () => Promise<void> }>()
+const props = defineProps<{ startChat?:string; home: Home; person: Person; reload: () => Promise<void> }>()
 const emit = defineEmits<{ busy: [value: boolean]; models: [] }>()
 const id = props.person.person_id, path = `people/${id}`
 const sections = [
@@ -34,8 +35,13 @@ function switchSection(section:typeof sections[number]){
   if(current.value!==section)navigate(lastPage.get(section.title)||section.items[0][0])
 }
 const initialRole=ref('')
-function openCard(name:string,key?:string){initialRole.value=key||'';navigate(name)}
-const tab = ref('构成'), detail = ref<Detail>(), busy = ref(false), error = ref(''), notice = ref('')
+const reviewTask=ref('')
+function openCard(name:string,key?:string){
+  if(name==='素材')initialRole.value=key||''
+  if(name==='制作')reviewTask.value=key||''
+  navigate(name)
+}
+const tab = ref(props.startChat?'对话':'构成'), detail = ref<Detail>(), busy = ref(false), error = ref(''), notice = ref('')
 const sessions = computed(() => props.home.sessions.filter(s => s.person_id === id))
 const cid = ref(''), model = ref('mock'), draft = ref(''), persona = ref(''), note = ref('')
 const messages = ref<Message[]>([]), log = ref<HTMLElement>(), upload = ref<HTMLInputElement>()
@@ -43,12 +49,40 @@ const editingBase = ref<string | null>(null)
 const modelKnown = computed(() => model.value === 'mock' || props.home.models.some(m => m.id === model.value))
 const kinds: Record<string,string> = { voice: '声音', image: '图片', video: '视频' }
 const image = computed(()=>props.person.avatar || portrait(props.person.display_name))
+const previewPersona=ref(false)
+const changed=computed(()=>persona.value!==(detail.value?.persona??''))
+const writing=ref<HTMLTextAreaElement>()
+function editDraft(){
+  previewPersona.value=false
+  nextTick(()=>{
+    if(!writing.value)return
+    writing.value.focus()
+    writing.value.setSelectionRange(persona.value.length,persona.value.length)
+    writing.value.scrollTop=writing.value.scrollHeight
+  })
+}
+function discardDraft(){
+  if(!confirm('放弃这次未发布的修改？'))return
+  persona.value=detail.value?.persona??''
+  editingBase.value=detail.value?.base??null
+}
 const profession=ref(''),audience=ref(''),mission=ref('')
+const hasDraft=computed(()=>!!(changed.value||profession.value||audience.value||mission.value))
+function beforeLeave(event:BeforeUnloadEvent){
+  event.preventDefault()
+  event.returnValue=true
+}
+watch(hasDraft,dirty=>{
+  if(dirty)window.addEventListener('beforeunload',beforeLeave)
+  else window.removeEventListener('beforeunload',beforeLeave)
+})
+onBeforeUnmount(()=>window.removeEventListener('beforeunload',beforeLeave))
+defineExpose({hasDraft})
 function addRole(){
   const block=['# 职业与工作目标','我是一名'+profession.value+'。','我的服务对象是'+audience.value+'。','我的工作目标是'+mission.value+'。'].join('\n')
   const updated=persona.value.trim()+'\n\n'+block
   if(updated.length>32000){error.value='人格内容过长，请先精简。';return}
-  persona.value=updated.trim(); profession.value='';audience.value='';mission.value=''
+  persona.value=updated.trim(); editDraft(); profession.value='';audience.value='';mission.value=''
 }
 const profile = ref({name:'',bio:'',state:'active',gender:'',birth_month:'',age:''})
 const selected = ref(''), difference = ref('')
@@ -100,7 +134,7 @@ async function switchChat(next = '') {
   cid.value = next; model.value = session?.model_profile || detail.value?.model || 'mock'
   draft.value = ''; messages.value = rows; scroll()
 }
-onMounted(() => run(async () => { await refresh(true); await switchChat(sessions.value[0]?.conversation_id) }))
+onMounted(() => run(async () => { await refresh(true); await switchChat(props.startChat||sessions.value[0]?.conversation_id) }))
 function send() {
   const message = draft.value.trim()
   if (!message || !modelKnown.value) return
@@ -139,7 +173,7 @@ const template = `我是（名字），（一句话：做什么、教谁、和�
 对方出错时我（态度）。
 没把握的事我（原则）。
 `
-function fillTemplate() { if (!persona.value.trim() || confirm('用模板替换当前内容？')) persona.value = template }
+function fillTemplate() { if (!persona.value.trim() || confirm('用模板替换当前内容？')) { persona.value = template; editDraft() } }
 function publish() {
   run(async () => {
     await api(`${path}/persona`, { content:persona.value, base:editingBase.value })
@@ -175,11 +209,12 @@ function download() {
 <template>
   <section class="studio">
     <div class="identity row"><img :src="image" alt=""><div><h1>{{ person.display_name }}</h1>
-      <small>{{ [person.bio || '数字人',person.gender,person.age!=null?person.age+' 岁':''].filter(Boolean).join(' · ') }} · {{ id.slice(-5) }}</small></div></div>
+      <small>{{ [person.bio || '数字人',person.gender,person.age!=null?person.age+' 岁':''].filter(Boolean).join(' · ') }}</small></div><span class="spacer"></span>
+      <button v-if="tab!=='对话'" class="primary quick-chat" :disabled="busy" @click="navigate('对话')"><MessageCircle/>进入对话</button></div>
     <nav class="sections" aria-label="数字人工作台">
       <button v-for="item in sections" :key="item.title" :disabled="busy"
         :aria-current="item===current" @click="switchSection(item)">
-        <component :is="item.icon"/>{{item.title}}
+        <component :is="item.icon"/><span>{{item.title}}<small>{{item.title==='基础完善'?'设定身份和能力':item.title==='学习和记忆'?'积累知识与经验':'安排任务与审核成果'}}</small></span>
       </button>
     </nav>
     <nav v-if="current.items.length>1" class="subpages" :aria-label="current.title">
@@ -236,22 +271,45 @@ function download() {
           <small class="hint">{{ model==='mock' ? '离线回声仅重复输入，不生成智能回复。' : '对话与上下文将发送至所选模型服务。' }}{{ cid ? ' 切换模型请新建对话。' : '' }}</small>
         </div>
       </div>
-      <div v-if="tab==='人格'" class="pane">
-        <h2>人格设定</h2><p>用第一人称写「我是谁、对谁说话、怎么说、什么不做」。用第三人称介绍人物时，模型会把它当成资料而不是自己的身份。发布后的下一轮对话生效；换了身份建议新建对话，旧回答会留在上下文里。</p>
+      <section v-if="tab==='人格'" class="inner persona">
+        <div class="inner-head">
+          <div><div class="inner-title"><h2>人格设定</h2>
+            <span class="pill" :class="changed?'warn':detail.base?'ok':''">{{changed?'有未发布的修改':detail.base?'已发布':'尚未发布'}}</span>
+          </div><p>设定 {{person.display_name}} 的身份、说话方式和做事原则。</p></div>
+          <div class="inner-controls">
+            <button v-if="changed" class="plain" :disabled="busy" @click="discardDraft"><RotateCcw/>放弃修改</button>
+            <button class="primary" :disabled="busy || !persona.trim() || !changed || detail.person.lifecycle_state!=='active'" @click="publish"><CircleCheck/>发布人格</button>
+          </div>
+        </div>
         <p v-if="!detail.snapshot_matches" role="status">当前人格与分支快照不同。<button class="plain" @click="navigate('版本')">前往保存版本</button></p>
-        <details><summary>补充职业与工作目标</summary>
-          <form @submit.prevent="addRole">
-            <label>职业<input v-model.trim="profession" required placeholder="技术自媒体人"></label>
-            <label>服务对象<input v-model.trim="audience" required placeholder="数据库开发者"></label>
-            <label>长期目标<input v-model.trim="mission" required placeholder="通过可复现实验讲解源码"></label>
-            <button :disabled="busy||!profession||!audience||!mission">写入人格草稿</button>
-            <small>请检查下方草稿，发布人格后才会进入对话。</small>
-          </form>
-        </details>
-        <textarea v-model="persona" aria-label="人格设定" rows="14" maxlength="32000" placeholder="例如：我是一位耐心的编辑，面向第一次写长文的作者。我先问清读者和目标，再给具体的修改建议。&#10;&#10;# Identity&#10;…&#10;&#10;# Tone&#10;…&#10;&#10;# Stance&#10;…"></textarea>
-        <div class="row"><small>{{ detail.base ? '当前版本 · ' + detail.base.slice(-8) : '尚未发布' }}</small>
-          <button v-if="!detail.persona" class="plain" :disabled="busy" @click="fillTemplate">填入模板</button><span class="spacer"></span>
-          <button class="primary" :disabled="busy || !persona.trim() || persona.trim()===detail.persona" @click="publish">发布人格</button></div>
+        <div class="split">
+          <div class="surface">
+            <div class="inner-controls">
+              <div class="segments">
+                <button :aria-pressed="!previewPersona" @click="previewPersona=false"><PenLine/>编辑</button>
+                <button :aria-pressed="previewPersona" @click="previewPersona=true"><Eye/>预览</button>
+              </div>
+              <span class="spacer"></span>
+              <button class="plain" :disabled="busy" @click="fillTemplate"><NotebookPen/>填入模板</button>
+            </div>
+            <textarea v-show="!previewPersona" ref="writing" v-model="persona" aria-label="人格设定" maxlength="32000" :disabled="busy" placeholder="我是……&#10;&#10;我为谁工作？我希望帮助他们解决什么问题？&#10;&#10;我通常如何回应？遇到不确定的信息时，我会……"></textarea>
+            <article v-if="previewPersona" class="markdown persona-preview" v-html="render(persona||'还没有内容，切换到编辑开始写作。')"></article>
+            <div class="row"><small>{{changed?'草稿仅保留在当前工作台':'发布后，下一轮对话生效'}}</small><span class="spacer"></span><small>{{persona.length.toLocaleString()}} / 32,000</small></div>
+          </div>
+          <div class="flow">
+            <div class="surface flow">
+              <div class="inner-title"><span class="glyph"><UserRoundPen/></span><h3>补充职业与目标</h3></div>
+              <p class="sub">填写后追加到草稿末尾，原有内容会保留。</p>
+              <form class="flow" @submit.prevent="addRole">
+                <label>职业<input v-model.trim="profession" required placeholder="例如，技术自媒体人"></label>
+                <label>服务对象<input v-model.trim="audience" required placeholder="例如，数据库开发者"></label>
+                <label>长期目标<input v-model.trim="mission" required placeholder="例如，用实验讲解源码"></label>
+                <button :disabled="busy||!profession||!audience||!mission">写入人格草稿</button>
+              </form>
+            </div>
+            <div class="surface flow">
+              <div class="inner-title"><HistoryIcon/><h3>人格版本</h3></div>
+              <small>{{detail.base?'当前版本 · '+detail.base.slice(-8):'首次发布后会生成版本'}}</small>
         <details v-if="detail.history.some(r=>r.status==='archived')">
           <summary>历史人格与恢复</summary>
           <button v-for="r in detail.history.filter(r=>r.status==='archived')" :key="r.revision_id" class="plain" :disabled="busy" @click="compareRevision(r.revision_id)">比较 {{ r.published_at ? date(r.published_at) : '' }} · {{ r.revision_id.slice(-8) }}</button>
@@ -261,18 +319,22 @@ function download() {
             <button :disabled="busy || !difference || persona!==detail.persona || detail.person.lifecycle_state!=='active'" @click="restoreRevision">恢复为新修订</button>
           </template>
         </details>
-      </div>
-      <div v-if="tab==='素材'" class="pane">
+            </div>
+          </div>
+        </div>
+      </section>
+      <div v-if="tab==='素材'" class="inner assets">
         <Workshop identity :initial="initialRole" @role="initialRole=$event" :person="person" :detail="detail" :reload="reload" @busy="busy = $event" />
-        <h2>作品与其他素材</h2><p>登记图片、音频和视频（单个最大 32 MiB）。素材独立保存，不会自动绑定为形象或声音。</p>
+        <details class="surface extra"><summary><Archive/> 作品与其他素材 · {{detail.assets.length}}</summary><p>登记图片、音频和视频（单个最大 32 MiB）。素材独立保存，不会自动绑定为形象或声音。</p>
         <input hidden ref="upload" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.wav,.mp3,.flac,.m4a,.ogg,.mp4,.mov,.webm,.mkv" @change="addAsset">
         <button :disabled="busy" @click="upload?.click()"><Upload/> 添加素材</button>
         <div class="list"><div v-for="a in detail.assets" :key="a.id" class="row"><small>{{ kinds[a.kind] || a.kind }}</small>{{ a.name || a.id }}<span class="spacer"></span><small>{{ date(a.date) }}</small></div></div>
+        </details>
       </div>
       <Work v-if="tab==='工作'" :key="id" :person="id" :models="home.models" :reload="reload" @capabilities="navigate('能力')" @busy="busy=$event"/>
       <Code v-if="tab==='编程'" :key="id" :person="id" :models="home.models" :reload="reload" @busy="busy=$event"/>
       <Growth v-if="tab==='成长'" v-model:panel="learningPanel" :key="id" :person="id" @busy="busy=$event" />
-      <Workshop v-if="tab==='制作'" :person="person" :detail="detail" :reload="reload" @busy="busy = $event" />
+      <Workshop :initial-task="reviewTask" @opened="reviewTask=''" v-if="tab==='制作'" :person="person" :detail="detail" :reload="reload" @busy="busy = $event" />
       <Overview v-if="tab==='构成'" :person="person" :detail="detail" :reload="reload" @go="openCard" @busy="busy=$event" />
       <PersonCapabilities v-if="tab==='能力'" :person="id" :reload="reload" @busy="busy=$event" />
       <div v-if="tab==='版本'" class="pane">
@@ -293,4 +355,12 @@ function download() {
 .sections button[aria-current=true]{color:white;background:var(--green)}
 .subpages{margin:0 0 14px;gap:clamp(8px,3vw,32px)}
 @media(max-width:600px){.sections button{font-size:13px;gap:0}.sections svg,.subpages svg{display:none}.subpages{gap:4px}.subpages button{font-size:14px}}
+.sections small{font-size:12px;font-weight:400;color:inherit;opacity:.84;margin-top:2px}
+.sections button{text-align:left;line-height:1.4}
+.sections button>svg{width:22px;height:22px}
+@media(max-width:680px){.sections small{display:none}}
+.persona textarea,.persona-preview{height:clamp(330px,48vh,620px);margin:16px 0;padding:19px;overflow:auto;line-height:1.9;font-size:15px;border:1px solid var(--line);border-radius:12px;background:#fcfdfc}
+.persona pre{max-height:340px;overflow:auto}
+.extra{margin-top:18px}.extra svg{vertical-align:middle}
+.extra p{margin:12px 0}
 </style>
