@@ -65,7 +65,7 @@ function parent(t:Task){
   return data.value?.tasks.find(row=>row.id===t.parent)?.title||data.value?.goals.find(row=>row.id===t.goal)?.title
 }
 const sources:Record<string,string>={conversation:'对话需求',manual:'独立工作',reply:'从回复创建',task:'任务派生',goal:'目标派发'}
-const names:Record<string,string>={snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.gap':'说明能力缺口','capability.list':'查询能力','capability.propose':'提出任务'}
+const names:Record<string,string>={snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.gap':'说明能力缺口','capability.list':'查询能力','capability.propose':'提交扩展提案','capability.revise':'提交修订提案','draft.create':'创建文档草稿','document.read_revision':'读取文档版本'}
 const name=(s:string)=>names[s]||readable(stateLabel(s))
 </script>
 <template>
@@ -73,6 +73,7 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
   <section class="trace" v-if="data&&(data.tasks.length||data.calls.length||data.goals.length)" aria-label="本次对话的工作">
     <strong>本次对话的工作</strong>
     <p role="status" v-if="feedback">{{feedback}}</p>
+    <small v-if="!data.tasks.length && data.calls.some(c=>c.tool==='draft.create' && c.state==='ok')">已创建草稿，本会话暂无扩展任务记录。</small>
     <details v-if="data.calls.length"><summary>工具调用 · {{data.calls.length}}</summary>
       <div v-for="(c,i) in data.calls" :key="i">{{date(c.at)}} · {{name(c.tool)}} · {{name(c.state)}}</div>
     </details>
