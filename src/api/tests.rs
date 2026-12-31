@@ -1535,6 +1535,30 @@ async fn aie_flow() {
     );
     let cid = preview["conversation"].as_str().unwrap();
     let history = format!("{base}/conversations/{cid}/work");
+    // Read-only review uses the stored snapshot, never a client-provided body.
+    let check = |hash: &str| {
+        json!({"conversation":cid,"model":"mock","message":"请自检",
+        "check":{"task":proposed["task_id"],"revision":preview["review"]["revision"],"sha256":hash}})
+    };
+    for (hash, valid) in [
+        ("stale", false),
+        (preview["review"]["sha256"].as_str().unwrap(), true),
+    ] {
+        let events = call(
+            &app,
+            &format!("{base}/chat"),
+            Some(check(hash).to_string().into_bytes()),
+            StatusCode::OK,
+        )
+        .await;
+        let events = String::from_utf8(events).unwrap();
+        assert_eq!(events.contains("待审证据"), valid, "{events}");
+        assert_eq!(events.contains("生成失败"), !valid, "{events}");
+    }
+    assert_eq!(
+        json_call(&app, &uri, Value::Null).await["review"]["status"],
+        "pending"
+    );
     let feedback = "讲解时先给出直观例子";
     json_call(&app, &format!("{uri}/return"), json!({"note":feedback,"revision":preview["review"]["revision"],"sha256":preview["review"]["sha256"]})).await;
     let trace = json_call(&app, &history, Value::Null).await;

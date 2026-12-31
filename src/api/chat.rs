@@ -185,6 +185,7 @@ pub(super) struct Input {
     conversation: Option<String>,
     model: String,
     message: String,
+    check: Option<app::chat::ReviewCheck>,
 }
 
 fn event(value: Value) -> std::result::Result<Event, Infallible> {
@@ -196,6 +197,11 @@ pub(super) async fn turn(
     Path(id): Path<String>,
     Json(input): Json<Input>,
 ) -> Result<Response> {
+    if input.check.is_some()
+        && (input.conversation.is_none() || input.message.trim_start().starts_with("/work "))
+    {
+        return Err(invalid("请在发起对话中自检"));
+    }
     let shared = app::runtime_lock::shared(&ws.root)?;
     // Goal commands acquire their own person lease inside cognition.
     let lease = if input.message.trim().starts_with("/work ") {
@@ -245,7 +251,7 @@ pub(super) async fn turn(
         let mut preview = |delta| {
             let _ = tx.try_send(event(json!({"delta":delta})));
         };
-        let result = app::chat::chat_turn(
+        let result = app::chat::chat_turn_checked(
             &ws.root,
             &ws.pool,
             &adapter,
@@ -253,6 +259,7 @@ pub(super) async fn turn(
             &c,
             &message,
             &mut preview,
+            input.check.as_ref(),
         )
         .await;
         drop(guard);

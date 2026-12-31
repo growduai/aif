@@ -1,15 +1,34 @@
 <script setup lang="ts">
 import {taskName,readable} from './readable'
 import {onMounted,onUnmounted,ref} from 'vue'
-import {api,date,explain,stateLabel,type Message} from './api'
+import {api,date,explain,stateLabel,type Message,type TaskDetail} from './api'
 import {label} from './work'
 const props=defineProps<{person:string;cid:string;messages:Message[]}>()
-const emit=defineEmits<{go:[page:string,id:string];loaded:[];revise:[id:string,title:string,note:string]}>()
+const emit=defineEmits<{go:[page:string,id:string];loaded:[];check:[task:string,title:string,revision:number,sha256:string];revise:[id:string,title:string,note:string]}>()
 type Item={id:string;seq:number|null;title:string;state:string;events:{event:string;state:string;at:string}[]}
 type Task=Item & {at:string;origin:{kind:string|null;version:string|null;goal_revision:number|null;model:string|null;profile:string|null};display_state:string;parent:string|null;goal:string|null;files:{name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
 type Trace={tasks:Task[];goals:Item[];calls:{seq:number;tool:string;state:string;at:string}[]}
 const data=ref<Trace>(),error=ref('')
 const feedback=ref(''),saving=ref(false)
+async function inspect(t:Task){
+  if(saving.value)return
+  saving.value=true
+  try{
+    const detail=await api<TaskDetail>('people/'+props.person+'/tasks/'+t.id)
+    if(!active)return
+    const r=detail.review
+    if(!detail.verified||detail.conversation!==props.cid||r?.status!=='pending'||!r.body){
+      feedback.value='作品已变化或无法校验，请打开任务查看。'
+      return
+    }
+    if(new TextEncoder().encode(r.body).length>16384){
+      feedback.value='正文超过 16 KiB，请打开作品人工审核。'
+      return
+    }
+    emit('check',t.id,taskName(t.title),r.revision,r.sha256)
+  }catch(e){feedback.value=explain(e)}
+  finally{saving.value=false}
+}
 async function remember(task:string,revision:number){
   if(saving.value)return
   saving.value=true
@@ -66,6 +85,7 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
     <article v-for="t in data.tasks" :key="t.id">
       <small>{{parent(t)?'来自 · '+taskName(parent(t)||''):source(t)}}</small>
       <b>{{taskName(t.title)}} · {{t.display_state==='Returned'?'已退回，等待修改':stateLabel(t.display_state)}}</b>
+      <button v-if="t.display_state==='ReviewRequired' && t.reviews.at(-1)?.status==='pending'" :disabled="saving" @click="inspect(t)">让数字人自检</button>
       <div v-if="t.display_state==='Returned'" class="revision-note">
         <p>退回意见 · {{t.reviews.at(-1)?.note}}</p>
         <button @click="emit('revise',t.id,taskName(t.title),t.reviews.at(-1)?.note||'')">带入对话修改</button>

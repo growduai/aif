@@ -269,16 +269,22 @@ async function switchChat(next = '') {
   messages.value = rows; scroll(true)
 }
 onMounted(() => run(async () => { await refresh(true); await switchChat(props.startChat) }))
-function send() {
-  const message = draft.value.trim()
+function reviewCheck(task:string,title:string,revision:number,sha256:string){
+  if(!modelKnown.value||busy.value||model.value==='mock'){error.value='请使用已配置对话模型的原会话自检。';return}
+  if(!confirm(`将「${title}」第 ${revision} 版待审正文、相关能力说明和对话上下文发送给 ${model.value} 自检，可能产生费用。不会执行工具或通过审核。继续吗？`))return
+  send({task,revision,sha256},title)
+}
+function send(check?:{task:string;revision:number;sha256:string},title?:string) {
+  const message = check?`请对照原始需求自检「${title}」第 ${check.revision} 版（任务 ${check.task}），说明依据和无法验证的部分。`:draft.value.trim()
   if (!message || !modelKnown.value) return
   run(async () => {
     const before = messages.value
     messages.value = [...before, {role:'user',content:message}, {role:'assistant',content:''}]
     if(!cid.value)newModel.value=model.value
-    draft.value = ''; scroll(true)
+    if(!check)draft.value = ''
+    scroll(true)
     try {
-      await stream(`${path}/chat`, { conversation:cid.value || null, model:model.value, message }, (conversation, reply) => {
+      await stream(`${path}/chat`, { conversation:cid.value || null, model:model.value, message, check }, (conversation, reply) => {
         if(conversation)cid.value = conversation
         messages.value[messages.value.length - 1].content = reply
         scroll()
@@ -292,7 +298,7 @@ function send() {
       }
     } catch(e) {
       messages.value = before
-      draft.value = message
+      if(!check)draft.value = message
       if (cid.value) messages.value = await api<Message[]>(`${path}/messages/${cid.value}`)
       throw e
     } finally { await props.reload() }
@@ -436,7 +442,7 @@ function download() {
               </div>
               <div v-else>{{ msg.content }}</div>
             </div>
-            <ConversationWork v-if="cid && tab==='工作台' && !busy" :key="cid+traceVersion" :person="id" :cid="cid" :messages="messages" @revise="reviseInChat" @go="openThread" @loaded="scroll()"/>
+            <ConversationWork v-if="cid && tab==='工作台' && !busy" :key="cid+traceVersion" :person="id" :cid="cid" :messages="messages" @check="reviewCheck" @revise="reviseInChat" @go="openThread" @loaded="scroll()"/>
           </div>
           <div class="jump" v-if="!follow && messages.length">
             <button @click="scroll(true)"><ArrowDown/>回到最新</button>
@@ -449,7 +455,7 @@ function download() {
                 <option v-if="model && !modelKnown" :value="model">{{ model }}（未配置）</option>
               </select>
               <button v-if="!home.models.length" class="plain" :disabled="busy" @click="emit('models')">添加模型</button>
-              <span class="spacer"></span><small v-if="draft.length>14000">{{draft.length}} / 16000</small><button class="primary send" aria-label="发送" :disabled="!draft.trim() || busy || !modelKnown" @click="send"><ArrowUp/></button>
+              <span class="spacer"></span><small v-if="draft.length>14000">{{draft.length}} / 16000</small><button class="primary send" aria-label="发送" :disabled="!draft.trim() || busy || !modelKnown" @click="send()"><ArrowUp/></button>
             </div>
           </div>
           <small class="hint">{{ !model?'首次发送前请选择模型。':model==='mock' ? '离线回声仅重复输入，不生成智能回复。' : '对话与上下文将发送至所选模型服务。' }}{{ cid && !unbound ? ' 切换模型请新建对话。' : '' }}</small>
