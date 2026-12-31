@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { render } from './render'
-import { Upload, X } from 'lucide-vue-next'
+import { Upload, X, Download, FileText, Film, AudioLines, Image, BookOpen } from 'lucide-vue-next'
 import { api, explain, request, stateLabel, type Account, type Artifact, type TaskDetail } from './api'
 
 const props = defineProps<{ person: string; task: string }>()
-const emit = defineEmits<{ busy: [value: boolean]; close: []; changed: []; open: [task: string] }>()
+const emit = defineEmits<{ improve:[page:string,id:string,title:string]; busy: [value: boolean]; close: []; changed: []; open: [task: string] }>()
 const data = ref<TaskDetail>(), busy = ref(false), error = ref(''), notice = ref('')
 const note = ref(''), body = ref(''), mode = ref<'' | 'return' | 'revise'>('')
 const report = ref('')
@@ -39,9 +39,49 @@ function startTask(){
 async function apply(path: string, payload: object, done: string) {
   await run(async () => { data.value = await (await request(`people/${props.person}/tasks/${props.task}/${path}`, payload)).json(); notice.value = done; mode.value = '' })
 }
-const reading=ref(''), media=ref(''), mediaKind=ref('')
-function closeMedia(){reading.value='';URL.revokeObjectURL(media.value);media.value=''}
-onBeforeUnmount(closeMedia)
+const types = {
+  document:['文章',BookOpen],video:['视频',Film],pdf:['PDF',FileText],
+  audio:['配音',AudioLines],cover:['封面',Image],image:['配图',Image],narration:['解说稿',FileText]
+} as const
+type Format=keyof typeof types
+function format(a:Artifact):Format|undefined{
+  if(a.path.toLowerCase().endsWith('.md'))return a.kind==='narration'?'narration':'document'
+  if(['video','audio','pdf'].includes(a.kind))return a.kind as Format
+  if(['image','cover'].includes(a.kind)&&/\.(png|webp|jpe?g)$/i.test(a.path))return a.kind as Format
+}
+const previews=computed(()=>(data.value?.artifacts||[]).flatMap(a=>{
+  const kind=format(a)
+  return kind?[{a,kind,key:a.step+':'+a.index}]:[]
+}).sort((l,r)=>Object.keys(types).indexOf(l.kind)-Object.keys(types).indexOf(r.kind)))
+const active=ref<Artifact>(),reading=ref(''), media=ref(''), mediaKind=ref<Format>()
+const previewBusy=ref(false),previewError=ref(''),viewer=ref<HTMLElement>()
+let serial=0
+function release(){
+  URL.revokeObjectURL(media.value)
+  media.value=reading.value=previewError.value=''
+}
+onBeforeUnmount(()=>{serial++;release()})
+async function preview(a:Artifact,scroll=false){
+  const id=++serial
+  release()
+  active.value=a
+  mediaKind.value=format(a)
+  previewBusy.value=true
+  if(scroll)viewer.value?.scrollIntoView({block:'start'})
+  try{
+    const blob=await (await request(`people/${props.person}/tasks/${props.task}/artifacts/${a.step}/${a.index}`)).blob()
+    if(id!==serial)return
+    if(mediaKind.value==='document'||mediaKind.value==='narration'){
+      const text=await blob.text()
+      if(id===serial)reading.value=render(text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/,''))
+    }else{
+      const ext=a.path.split('.').pop()?.toLowerCase()||''
+      const mime:Record<string,string>={mp4:'video/mp4',webm:'video/webm',pdf:'application/pdf',wav:'audio/wav',mp3:'audio/mpeg',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'}
+      media.value=URL.createObjectURL(blob.slice(0,blob.size,mediaKind.value==='pdf'?'application/pdf':mime[ext]||'application/octet-stream'))
+    }
+  }catch(e){if(id===serial)previewError.value=explain(e)}
+  finally{if(id===serial)previewBusy.value=false}
+}
 async function openArtifact(a: Artifact, download: boolean) {
   await run(async () => {
     const blob = await (await request(`people/${props.person}/tasks/${props.task}/artifacts/${a.step}/${a.index}`)).blob()
@@ -53,17 +93,6 @@ async function openArtifact(a: Artifact, download: boolean) {
           : r.state === 'draft' ? `草稿仍在后台：${r.title || r.media_id} · 账号 ${r.account || '未知'}。尚未群发。`
           : r.publishable ? `可以发布：${r.platform} 的检查项均已通过。` : `暂不能发布：${(r.blocking || []).join('、')}${r.effect === 'none' ? '。本次只做了检查，没有上传或发布。' : ''}`
       } catch { reportSummary.value = '' }
-      return
-    }
-    if(!download && a.path.endsWith('.md')){
-      closeMedia()
-      reading.value=render((await blob.text()).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/,''))
-      return
-    }
-    if(!download && ['video','pdf'].includes(a.kind)){
-      closeMedia()
-      mediaKind.value=a.kind
-      media.value=URL.createObjectURL(blob.slice(0,blob.size,a.kind==='video'?'video/mp4':'application/pdf'))
       return
     }
     const url = URL.createObjectURL(blob)
@@ -142,6 +171,7 @@ onMounted(() => run(async () => {
   accounts.value = await api<Account[]>('accounts').catch(() => [])
   data.value = await (await request(`people/${props.person}/tasks/${props.task}`)).json()
   body.value = data.value?.review?.body || ''
+  if(!data.value?.review && previews.value.length)void preview(previews.value[0].a)
 }))
 const fileNames:Record<string,string>={video:'讲解视频',document:'文章',pdf:'阅读文档',cover:'封面',image:'配图',audio:'配音',narration:'解说稿',storyboard:'分镜',subtitle:'字幕'}
 function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'null' ? (s.length > 120 ? s.slice(0, 120) + '…' : s) : '' }
@@ -156,42 +186,38 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
     <template v-if="data">
       <p v-if="data.task.stop_reason && ['Paused', 'NeedsHuman', 'Failed'].includes(state)" class="stop">停止原因：{{ data.task.stop_reason }}</p>
       <p v-if="data.task.goal" class="goal">{{ data.task.goal }}</p>
-      <details :open="can('resolve') || !data.artifacts.length"><summary>执行步骤与校验记录</summary>
-      <ol class="steps-list">
-        <li v-for="s in data.task.steps" :key="s.step_id"><code>{{ s.ordinal }}</code><strong>{{ s.kind }}</strong><span :class="['badge', s.status]">{{ s.status }}</span>
-          <small v-if="summary(s.verify_result)">校验 {{ summary(s.verify_result) }}</small><small v-else-if="summary(s.output_refs)">产物 {{ summary(s.output_refs) }}</small>
-          <template v-if="can('resolve') && ['pending', 'running', 'done'].includes(s.status)">
-            <button v-if="s.status !== 'done'" :class="{ plain: s.status !== 'pending' }" @click="startResolve(s.step_id)">已在外部完成，补填证据</button>
-            <button v-else class="plain" @click="startResolve(s.step_id)">修正证据引用</button>
-            <button v-if="s.status !== 'done'" class="plain" @click="runReset(s.step_id)">未执行，允许重试</button>
-          </template></li>
-        <li v-if="resolveFor" class="check">
-          <p class="hint">为步骤 <code>{{ resolveFor }}</code> 回填证据（JSON 对象，会写入 output_refs 并记入审计）。没有证据就不要放行；不确定请先去对应平台核实。</p>
-          <textarea v-model="resolveRefs" rows="5" aria-label="回填证据 JSON"></textarea>
-          <div class="row"><button class="primary" :disabled="busy" @click="runResolve">确认已执行并回填</button><button :disabled="busy" @click="resolveFor = ''">取消</button></div>
-        </li>
-        <li v-if="!data.task.steps.length" class="none">还没有步骤记录。</li>
-      </ol></details>
       <template v-if="data.artifacts.length">
-        <h4>交付文件 · {{data.artifacts.length}}</h4>
-        <div class="view-actions">
-          <template v-for="a in data.artifacts" :key="a.step+a.index">
-            <button v-if="a.kind==='video' || (a.kind==='document' && a.path.endsWith('.md'))" @click="openArtifact(a,false)" :disabled="busy">{{a.kind==='video'?'播放视频':'阅读文章'}}</button>
-          </template>
+        <div v-if="previews.length" class="delivery" ref="viewer">
+          <div class="row preview-bar">
+            <button v-for="item in previews" :key="item.key" :aria-pressed="active===item.a" :title="item.a.path" @click="preview(item.a)">
+              <component :is="types[item.kind][1]"/>{{types[item.kind][0]}}{{previews.filter(p=>p.kind===item.kind).length>1?' '+(previews.filter(p=>p.kind===item.kind).indexOf(item)+1):''}}
+            </button>
+            <span class="spacer"/>
+            <button class="plain" v-if="active" :disabled="busy" @click="openArtifact(active,true)"><Download/>下载当前文件</button>
+          </div>
+          <p role="status" v-if="previewBusy">正在打开文件…</p>
+          <p role="alert" v-else-if="previewError">{{previewError}} <button v-if="active" @click="preview(active)">重新读取</button></p>
+          <article v-else-if="reading" :key="active?.sha256" class="markdown manuscript" tabindex="0" v-html="reading"></article>
+          <div class="screen" v-else-if="media">
+            <video v-if="mediaKind==='video'" :src="media" controls playsinline></video>
+            <audio v-else-if="mediaKind==='audio'" :src="media" controls></audio>
+            <iframe v-else-if="mediaKind==='pdf'" title="阅读文档" :src="media"></iframe>
+            <img v-else :src="media" :alt="active?.path">
+          </div>
         </div>
-        <div v-if="media||reading"><button @click="closeMedia">收起预览</button>
-          <article v-if="reading" class="markdown" style="max-height:65vh;overflow:auto" v-html="reading"></article>
-          <video v-else-if="mediaKind==='video'" :src="media" controls style="width:100%"></video>
-          <iframe v-else title="阅读文档" :src="media" style="width:100%;height:65vh"></iframe></div>
+        <details class="files" :open="!previews.length || state==='Completed'">
+          <summary>全部交付文件 · {{data.artifacts.length}}</summary>
         <ul class="artifacts">
           <li v-for="a in data.artifacts" :key="a.step + a.index"><code>{{fileNames[a.kind]||a.kind}}</code><span :title="a.sha256">{{ a.path.split('/').pop() }}</span>
-            <button v-if="a.path.endsWith('.md') || ['preview','video','pdf'].includes(a.kind)" @click="openArtifact(a, false)">打开预览</button>
+            <button v-if="format(a)" @click="preview(a,true)">预览</button>
+            <button v-else-if="a.kind==='preview'" @click="openArtifact(a,false)">打开预览</button>
             <button v-else-if="a.kind==='check_report' || a.kind==='publish_receipt'" @click="openArtifact(a, false)">{{ report ? '重新查看' : '查看' }}</button>
             <button v-if="a.kind==='publish_receipt'" @click="queryPublishStatus(a)">查询草稿状态</button>
             <button v-else class="plain" @click="openArtifact(a, true)">下载</button>
             <button v-if="state==='Completed' && ['article_bundle','video'].includes(a.kind)" @click="startCheck(a)">分发前检查</button>
             <button v-if="state==='Completed' && a.kind==='article_bundle'" @click="startSubmit(a)">创建公众号草稿</button></li>
         </ul>
+        </details>
         <form v-if="checkFor" class="row wrap check" @submit.prevent="runCheck">
           <input aria-label="平台" v-model="platform" required maxlength="40" list="platforms">
           <datalist id="platforms"><option v-for="p in ['wechat','toutiao','bilibili','douyin','channels']" :key="p" :value="p"></option></datalist>
@@ -247,13 +273,59 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
           <button v-if="can('cancel')" class="plain" @click="cancel">取消任务</button>
         </template>
       </div>
+      <details v-if="!mode" class="improve">
+        <summary>成果不符合预期？调整数字人</summary>
+        <div class="row">
+          <button v-for="[page,text] in [['documents','补充资料'],['memories','记录偏好'],['growth','练习技能'],['人格','调整表达风格'],['素材','更换素材'],['能力','检查能力']]" :key="page" :disabled="busy" @click="emit('improve',page,task,data.task.title)">{{text}}</button>
+        </div>
+        <small>调整后可返回这项任务。已有成果会保留，需重新执行才会生成新内容。</small>
+      </details>
+      <details :open="!data.artifacts.length && !data.review"><summary>执行步骤与校验记录</summary>
+      <ol class="steps-list">
+        <li v-for="s in data.task.steps" :key="s.step_id"><code>{{ s.ordinal }}</code><strong>{{ s.kind }}</strong><span :class="['badge', s.status]">{{ s.status }}</span>
+          <small v-if="summary(s.verify_result)">校验 {{ summary(s.verify_result) }}</small><small v-else-if="summary(s.output_refs)">产物 {{ summary(s.output_refs) }}</small>
+          <template v-if="can('resolve') && ['pending', 'running', 'done'].includes(s.status)">
+            <button v-if="s.status !== 'done'" :class="{ plain: s.status !== 'pending' }" @click="startResolve(s.step_id)">已在外部完成，补填证据</button>
+            <button v-else class="plain" @click="startResolve(s.step_id)">修正证据引用</button>
+            <button v-if="s.status !== 'done'" class="plain" @click="runReset(s.step_id)">未执行，允许重试</button>
+          </template></li>
+        <li v-if="resolveFor" class="check">
+          <p class="hint">为步骤 <code>{{ resolveFor }}</code> 回填证据（JSON 对象，会写入 output_refs 并记入审计）。没有证据就不要放行；不确定请先去对应平台核实。</p>
+          <textarea v-model="resolveRefs" rows="5" aria-label="回填证据 JSON"></textarea>
+          <div class="row"><button class="primary" :disabled="busy" @click="runResolve">确认已执行并回填</button><button :disabled="busy" @click="resolveFor = ''">取消</button></div>
+        </li>
+        <li v-if="!data.task.steps.length" class="none">还没有步骤记录。</li>
+      </ol></details>
     </template>
   </section>
 </template>
 
 <style scoped>
-.view-actions{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}
-.view-actions button{color:var(--green);background:var(--mint)}
+.task .improve{margin:12px 0;padding:12px 16px;border-radius:12px;background:#edf6f1}
+.task .improve summary{color:var(--green);font-weight:600}
+.improve .row{flex-wrap:wrap;margin:12px 0}
+
+.delivery{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:16px 0;min-width:0}
+.delivery>p{padding:18px}
+.preview-bar{flex-wrap:wrap;gap:5px;padding:10px;background:#f4f7f6;border-bottom:1px solid var(--line)}
+.preview-bar button{background:none;color:#546660;border:1px solid transparent;font-size:13px;padding:7px 10px;gap:6px}
+.preview-bar button[aria-pressed=true]{background:white;border-color:var(--line);color:var(--green);box-shadow:0 1px 3px #2441320b}
+.manuscript{max-height:47vh;overflow:auto;line-height:1.92;padding:24px max(5%,calc((100% - 740px)/2));background:white;overflow-wrap:anywhere}
+.manuscript :deep(p){color:#35463f;font-size:15px}
+.manuscript :deep(h2){margin-top:22px;font-size:19px}
+.screen{background:#f4f7f6;display:grid;place-items:center}
+.screen :is(iframe,video){width:100%;border:0}
+.screen iframe{height:50vh}
+.screen img{max-width:100%;max-height:50vh}
+.screen audio{width:min(90%,540px);margin:48px auto}
+.files{margin:14px 0}
+.files summary{padding:6px 0}
+.task .actions{gap:10px;flex-wrap:wrap}
+@media(max-width:600px){
+ .preview-bar button{padding:5px 7px}.preview-bar button svg{display:none}
+ .manuscript{padding:16px;max-height:42vh}
+ .task .artifacts li{gap:5px}
+}
 .task summary{cursor:pointer;font-size:13px;color:var(--muted)}
 .task>.row,.task .artifacts li{flex-wrap:wrap}
 .task .artifacts li span{min-width:80px}

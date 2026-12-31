@@ -1,4 +1,4 @@
-export interface Person { gender?:string|null; birth_month?:string|null; age?:number|null; lifecycle_state: string; person_id: string; display_name: string; bio: string; current_branch: string; avatar?:string; completion?: { avatar?:string; done: number; total: number; next: string; capabilities?: { loaded: number; external_loaded: number } } }
+export interface Person { work?:{review:number;attention:number;running:number}|null; gender?:string|null; birth_month?:string|null; age?:number|null; lifecycle_state: string; person_id: string; display_name: string; bio: string; current_branch: string; avatar?:string; completion?: { avatar?:string; done: number; total: number; next: string; capabilities?: { loaded: number; external_loaded: number } } }
 export interface Model { id: string; provider: string; model: string }
 export interface Session { conversation_id: string; person_id: string; model_profile: string; title: string; updated_at: string }
 export interface Home { workspace: string; people: Person[]; models: Model[]; sessions: Session[] }

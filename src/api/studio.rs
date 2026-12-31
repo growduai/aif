@@ -103,17 +103,7 @@ async fn overview_inner(ws: &Workspace, id: &str) -> Result<Value> {
             }
         }
     }
-    let mut options: Vec<Value> = providers::list(&ws.pool, &ws.root)
-        .await?
-        .into_iter()
-        .filter(|c| c["kind"] == "media")
-        .map(|c| {
-            json!({
-                "id": c["id"], "provider": c["provider"], "models": c["models"],
-                "external": c["external"], "references": c["references"], "issues": c["issues"],
-            })
-        })
-        .collect();
+    let mut options = media_options(ws).await?;
     // 与 CLI 向导一致：没有媒体配置时仍可用 local/import 记录本地导入。
     if !options.iter().any(|o| o["id"] == "local") {
         options.insert(
@@ -353,7 +343,23 @@ pub(super) async fn productions(State(ws): State<Shared>, Path(id): Path<String>
 }
 pub(super) async fn tasks(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
     ws.person(&id).await?;
-    Ok(Json(json!(task::list(&ws.pool, Some(&id)).await?)))
+    let times: Vec<(String, String)> =
+        sqlx::query_as("SELECT task_id, created_at FROM tasks WHERE person_id=?")
+            .bind(&id)
+            .fetch_all(&ws.pool)
+            .await
+            .map_err(AipError::Db)?;
+    let times: std::collections::HashMap<_, _> = times.into_iter().collect();
+    let rows: Vec<_> = task::list(&ws.pool, Some(&id))
+        .await?
+        .into_iter()
+        .map(|t| {
+            let mut row = json!(t);
+            row["created_at"] = json!(times.get(&t.task_id));
+            row
+        })
+        .collect();
+    Ok(Json(json!(rows)))
 }
 
 #[derive(serde::Deserialize)]
@@ -399,4 +405,22 @@ pub(super) async fn generate(
     )
     .await?;
     Ok(Json(overview_inner(&ws, &id).await?))
+}
+
+async fn media_options(ws: &Workspace) -> Result<Vec<Value>> {
+    Ok(providers::media_options(&ws.pool, &ws.root)
+        .await?
+        .into_iter()
+        .filter(|c| c["kind"] == "media")
+        .map(|c| {
+            json!({
+                "id": c["id"], "provider": c["provider"], "models": c["models"],
+                "shared": c["shared"], "external": c["external"], "references": c["references"], "issues": c["issues"],
+            })
+        })
+        .collect())
+}
+
+pub(super) async fn media_models(State(ws): State<Shared>) -> Data {
+    Ok(Json(json!(media_options(&ws).await?)))
 }

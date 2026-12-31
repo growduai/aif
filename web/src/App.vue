@@ -19,18 +19,18 @@ const people = computed(() => home.value?.people.filter(p =>
 const busy = ref(false), error = ref(''), modal = ref<HTMLDialogElement>(), mode = ref<keyof typeof titles | ''>('')
 const fields = ref({gender:'',birth_month:'',age:''})
 const name = ref(''), bio = ref(''), persona = ref(''), file = ref<File>()
-const provider = ref('ollama'), endpoint = ref(''), model = ref(''), key = ref('')
-const titles = { create: '新建数字人', import: '导入数字人', models: '对话模型' }
+const endpoint = ref(''), model = ref(''), key = ref('')
+const mediaUpdate=ref({id:''})
+const titles = { create: '新建数字人', import: '导入数字人', models: '全局模型设置' }
 const examples = [
   ['林知', '写作搭档，帮我梳理文章结构、润色表达。'],
   ['云川', '研究助手，帮我整理资料、提炼关键问题。'],
   ['小满', '创意伙伴，和我一起探索故事与灵感。'],
 ]
-function defaults() { endpoint.value = provider.value === 'ollama' ? 'http://127.0.0.1:11434' : ''; key.value = '' }
 function open(kind: keyof typeof titles, preset?: string[]) {
   fields.value={gender:'',birth_month:'',age:''}
   name.value = preset?.[0] || ''; bio.value = preset?.[1] || ''; persona.value = ''; file.value = undefined
-  provider.value = 'ollama'; defaults(); model.value = ''; error.value = ''
+  endpoint.value=''; model.value = ''; error.value = ''
   mode.value = kind; modal.value?.showModal()
 }
 const avatars=new Map<string,string>()
@@ -48,7 +48,13 @@ async function load() {
   }))
   home.value=data
 }
-onMounted(() => load().catch(e => error.value = explain(e)))
+onMounted(async()=>{
+  try{
+    await load()
+    const only=home.value?.people
+    if(only?.length===1 && only[0].lifecycle_state==='active')enter(only[0].person_id)
+  }catch(e){error.value=explain(e)}
+})
 const recent=computed(()=> {
   const seen=new Set<string>()
   return (home.value?.sessions||[]).filter(s=>{
@@ -57,52 +63,52 @@ const recent=computed(()=> {
     return true
   }).slice(0,6)
 })
-const startChat=ref('')
+const startChat=ref(''), setupPerson=ref(false)
 const studio=ref<InstanceType<typeof Studio>>()
 function canLeave(){
   return !studio.value?.hasDraft || confirm('离开工作台将丢失未发布的人格草稿。确定离开吗？')
 }
-function enter(id: string, conversation='') { if(!canLeave())return; startChat.value=conversation; selected.value = id; page.value = ''; error.value = ''; filter.value = '' }
+function enter(id: string, conversation='',setup=false) { if(!canLeave())return; setupPerson.value=setup; if(!id)load().catch(e=>error.value=explain(e)); startChat.value=conversation; selected.value = id; page.value = ''; error.value = ''; filter.value = '' }
 async function submit() {
   if (busy.value) return
   busy.value = true; error.value = ''
   try {
     let person: Person | undefined
     if (mode.value === 'models') {
-      await api('models', { id: name.value, provider: provider.value, model: model.value, endpoint: endpoint.value, key: key.value })
+      mediaUpdate.value=await api<{id:string}>('models', { model: model.value, endpoint: endpoint.value, key: key.value })
     } else {
       person = mode.value === 'import' ? await api<Person>('import', file.value!) : await api<Person>('people', { name: name.value, bio: bio.value, ...fields.value })
     // 第一步就是人格：创建时写了就直接发布，之后在「人格」页继续打磨。
     if (mode.value === 'create' && persona.value.trim()) await api(`people/${person.person_id}/persona`, { content: persona.value.trim(), base: null })
     }
+    const created=mode.value==='create'
     modal.value?.close()
     await load()
-    if (person) enter(person.person_id)
+    if (person) enter(person.person_id,'',created)
   } catch(e) { error.value = explain(e) } finally { busy.value = false }
 }
-function sessions(id: string) { return home.value!.sessions.filter(c => c.person_id === id) }
 </script>
 
 <template>
-  <header><div class="wrap bar">
+  <header v-if="!active || page"><div class="wrap bar">
     <button class="brand" :disabled="busy" @click="enter('')"><img :src="mark" alt="">AIF</button>
     <span class="divider"></span>
-    <button v-if="active && page!=='capabilities'" class="plain" :disabled="busy" @click="enter('')"><ChevronLeft/> 我的数字人</button>
+
     <button v-if="page==='capabilities'" class="plain" :disabled="busy" @click="page=''"><ChevronLeft/> 返回</button>
     <span v-else-if="!active" class="caption">数字人工作台</span>
     <span class="spacer"></span>
     <span class="workspace" v-if="home"><i></i> 本机 · {{ home.workspace }}</span>
-    <button class="plain" :disabled="busy || !home" @click="canLeave() && (page='capabilities', error='')"><Puzzle/> 能力管理</button>
+    <button class="plain" :disabled="busy || !home" @click="canLeave() && (page='capabilities', error='')"><Puzzle/> 扩展管理</button>
     <button class="plain" :disabled="busy || !home" @click="open('models')"><SlidersHorizontal/> 模型设置</button>
   </div></header>
-  <main class="wrap">
+  <main :class="active&&!page?'studio-host':'wrap'">
     <p role="alert" v-if="error && !mode">{{ error }}</p>
     <p v-if="!home && !error">正在打开工作区…</p>
     <Capabilities v-if="page==='capabilities' && home" @back="page=''" />
-    <Studio ref="studio" v-else-if="active && home" :key="selected" :start-chat="startChat" :home="home" :person="active" :reload="load" @busy="busy=$event" @models="open('models')" />
+    <Studio @library="enter('')" @extensions="canLeave() && (page='capabilities', error='')" :setup-person="setupPerson" :media-update="mediaUpdate" @media="open('models')" ref="studio" v-else-if="active && home" :key="selected" :start-chat="startChat" :home="home" :person="active" :reload="load" @busy="busy=$event" @models="open('models')" />
     <section v-else-if="home" class="library">
       <div class="row heading">
-        <div><h1>我的数字人</h1><p v-if="home.people.length">共 {{ home.people.length }} 位 · {{ home.sessions.length }} 个对话</p></div><span class="spacer"></span>
+        <div><h1>我的数字人</h1><p v-if="home.people.length">选择一位数字人，继续工作或查看交付。</p></div><span class="spacer"></span>
         <button @click="open('import')"><Upload/> 导入</button>
         <button class="primary" @click="open('create')"><Plus/> 新建数字人</button>
       </div>
@@ -123,7 +129,7 @@ function sessions(id: string) { return home.value!.sessions.filter(c => c.person
         <div class="library-layout">
           <section>
             <div class="row tools">
-              <h2>人物列表</h2><span class="spacer"></span>
+              <h2>全部成员 · {{home.people.length}}</h2><span class="spacer"></span>
               <label class="search"><Search/><input type="search" placeholder="搜索名字或简介" aria-label="搜索数字人" v-model="filter"></label>
             </div>
             <div class="people-grid">
@@ -133,11 +139,10 @@ function sessions(id: string) { return home.value!.sessions.filter(c => c.person
                   <img :src="p.avatar || portrait(p.display_name)" alt="">
                   <h2>{{ p.display_name }} <ArrowUpRight/></h2>
                   <p>{{ p.bio || '还没有填写简介' }}</p>
-                  <div v-if="p.completion" class="completeness">
-                    <span>{{p.completion.next?'下一步 · 完善'+p.completion.next:'基础信息已完善'}} <b>{{p.completion.done}} / {{p.completion.total}}</b></span>
-                    <progress :value="p.completion.done" :max="p.completion.total"></progress>
+                  <div class="card-work">
+                    <strong>{{p.work?.review?p.work.review+' 项待审核':p.work?.attention?p.work.attention+' 项需处理':p.work?.running?p.work.running+' 项进行中':'安排工作'}}</strong>
+                    <small>进入工作台 <ArrowUpRight/></small>
                   </div>
-                  <small><MessageCircle/> {{ sessions(p.person_id).length }} 个对话 <span class="spacer"></span>#{{ p.person_id.slice(-5) }}</small>
                 </div>
               </button>
             </div>
@@ -176,13 +181,11 @@ function sessions(id: string) { return home.value!.sessions.filter(c => c.person
         <div class="list"><div class="row"><Box/> 离线回声 <small>仅原样返回输入</small></div>
           <div class="row" v-for="m in home?.models" :key="m.id"><Box/> {{ m.id }} <small>{{ m.provider }} · {{ m.model }}</small></div>
         </div>
-        <strong>添加模型</strong>
-        <label>服务类型<select v-model="provider" @change="defaults"><option value="ollama">Ollama</option><option value="openai-compatible">OpenAI 兼容</option></select></label>
-        <label>配置名<input required v-model.trim="name" pattern="[a-zA-Z0-9_\-]+" maxlength="128" placeholder="英文、数字、下划线或短横线"></label>
-        <label>模型名称<input required v-model.trim="model" placeholder="服务中已有的模型 ID"></label>
-        <label>服务地址<input required type="url" v-model.trim="endpoint" placeholder="https://example.com/v1"></label>
-        <label v-if="provider!=='ollama'">API Key · 选填<input type="password" autocomplete="off" v-model="key"></label>
-        <small>密钥将明文存入本机 AIP 工作区。使用远程服务时，对话和相关上下文会发送到所选服务。</small>
+        <strong>添加全局模型</strong>
+        <label>服务 URL<input required type="url" v-model.trim="endpoint" placeholder="https://api.minimaxi.com/v1"></label>
+        <label>API Key<input type="password" autocomplete="off" v-model.trim="key" placeholder="无需鉴权的服务可留空"></label>
+        <label>默认模型 ID<input required maxlength="256" v-model.trim="model" placeholder="MiniMax-M3.1-Flash"></label>
+        <small>MiniMax 官方服务可共用此配置生成声音、图像和视频。可用范围取决于账号权限。密钥明文保存在本机工作区。</small>
       </template>
       <p role="alert" v-if="error">{{ error }}</p>
       <button class="primary" :disabled="busy">{{ busy ? '处理中…' : mode==='create' ? '创建并进入' : mode==='import' ? '确认导入' : '保存新配置' }}</button>

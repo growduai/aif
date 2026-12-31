@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, History, Upload, AudioLines, Image, Badge, Film, Save, RefreshCw, CloudUpload, Sparkles } from 'lucide-vue-next'
-import { date, explain, request, type Detail, type Operation, type Person, type Studio, type TaskDetail as TaskDetailData } from './api'
+import { api, date, explain, request, type Detail, type Operation, type Person, type Studio, type TaskDetail as TaskDetailData } from './api'
 import TaskDetail from './TaskDetail.vue'
 
-const props = defineProps<{ initialTask?:string;identity?:boolean; initial?:string; person: Person; detail: Detail; reload: () => Promise<void> }>()
-const emit = defineEmits<{ opened:[];busy: [value: boolean];role:[key:string] }>()
+const props = defineProps<{ mediaUpdate?:{id:string};initialTask?:string;identity?:boolean; initial?:string; person: Person; detail: Detail; reload: () => Promise<void> }>()
+const emit = defineEmits<{improve:[page:string,id:string,title:string]; media:[];opened:[];busy: [value: boolean];role:[key:string] }>()
 const id = props.person.person_id, path = `people/${id}`
+const productionLoaded=ref(false)
 const data = ref<Studio>(), busy = ref(false), error = ref(''), notice = ref('')
 type Role = keyof typeof labels
 const role = ref<Role>(props.initial==='image'?'portrait':props.initial==='brand'?'brand':props.initial==='video'?'intro':(props.initial as Role)||'voice'), url = ref(''), productions = ref<Record<string,string>[]>([]), tasks = ref<Record<string,unknown>[]>([])
@@ -85,8 +86,52 @@ const pending=computed(()=>groups.flatMap(g=>g.roles).filter(k=>{
 }))
 const ready = computed(() => !!data.value && pending.value.length===0)
 watch(ready,ok=>{if(!ok)saving.value=false})
-const models = computed(() => (data.value?.providers.find(p => p.id === provider.value)?.models as Record<string,string> | undefined)?.[channel[importRole.value]]?.split(',').filter(Boolean) || [])
-const options = computed(() => data.value?.providers.filter((p: Studio['providers'][number]) => p.models[channel[importRole.value]] && !p.issues?.length) || [])
+type Service=Studio['providers'][number]
+function available(p:Service){
+  return (p.models[channel[role.value]]||'').split(',').map(m=>m.trim()).filter(m=>m && m!=='import')
+}
+const options=computed(()=>data.value?.providers.filter(p=>available(p).length && !p.issues?.length)||[])
+const choices=computed(()=>options.value.flatMap(service=>
+  [...new Set(available(service))].map(name=>({
+    key:JSON.stringify([service.id,name]),service,name
+  }))
+))
+type Choice=typeof choices.value[number]
+function selectModel(choice?:Choice){
+  provider.value=choice?.service.id||''
+  model.value=choice?.name||''
+  const previous=step.value?.recipe
+  const sameService=previous && choice && (choice.service.id===previous.provider || choice.service.provider===previous.provider)
+  voice.value=sameService?previous.voice_id||'':''
+}
+const selectedModel=computed({
+  get:()=>JSON.stringify([provider.value,model.value]),
+  set:(key:string)=>selectModel(choices.value.find(c=>c.key===key))
+})
+const loadingModels=ref(false)
+const modelsFailed=ref(false)
+function refreshModels(preferred=''){
+  return run(async()=>{
+    if(!data.value)return
+    loadingModels.value=true
+    modelsFailed.value=false
+    try{
+      data.value.providers=await api<Studio['providers']>('media-models')
+      const prior=step.value?.recipe
+      const list=choices.value
+      selectModel(list.find(c=>c.service.id===preferred)
+        ||list.find(c=>c.key===selectedModel.value)
+        ||list.find(c=>c.name===prior?.model && c.service.id===prior.provider)
+        ||list.find(c=>c.name===prior?.model && c.service.provider===prior.provider)
+        ||list.find(c=>c.service.id===prior?.provider)
+        ||list[0])
+    }catch(e){
+      modelsFailed.value=true
+      throw e
+    }finally{loadingModels.value=false}
+  })
+}
+watch(()=>props.mediaUpdate,update=>{if(update && sourceMode.value==='generate')refreshModels(update.id)})
 function clear() { error.value = ''; notice.value = '' }
 async function run(fn: () => Promise<void>) {
   if (busy.value) return
@@ -109,8 +154,8 @@ async function load() {
   if(lessons.value)sources.value=await (await request(path+'/lesson-sources')).json()
   pipelines.value = await (await request(`${path}/production-pipelines`)).json()
   pipeline.value = pipelines.value.length === 1 ? pipelines.value[0] : ''
-  await loadProductions()
-  tasks.value = await (await request(`${path}/tasks`)).json()
+  await Promise.all([loadProductions(),loadTasks()])
+  productionLoaded.value=true
 }
 async function preview() {
   if (url.value) URL.revokeObjectURL(url.value)
@@ -158,14 +203,15 @@ watch(importRole, () => {
   file.value = undefined
   if (pick.value) pick.value.value = ''
 })
-watch(provider, () => { model.value = '' })
+
 watch([provider, model, importRole], () => { references.value = [] })
 function generateCandidate() {
+  if(busy.value || modelsFailed.value || !choices.value.some(c=>c.key===selectedModel.value))return
   const selected = importRole.value
   const refs = referenceChoices.value.filter(k => references.value.includes(k))
   if (!window.confirm(`向 ${provider.value} / ${model.value} 发送${labels[selected]}提示词${selected==='voice'?'和音色 ID':''}${refs.length ? '，附带已确认的'+refs.map(k=>labels[k]).join('、'):''}？本次调用可能产生费用。`)) return
   const recipe = { provider: provider.value, model: model.value, prompt: prompt.value,
-    voice_id: selected === 'voice' ? voice.value : undefined, references: refs }
+    voice_id: selected === 'voice' && voice.value ? voice.value : undefined, references: refs }
   run(async () => {
     role.value = selected
     await apply(path + '/studio/generate', {role:selected, recipe, allow_remote:true})
@@ -344,7 +390,7 @@ function stage(s: unknown) { return stages[s as string] || s }
           <h3>{{step.candidate?'更换':'添加'}}{{labels[role]}}</h3>
           <div class="segments">
             <button :disabled="busy" :aria-pressed="sourceMode==='local'" @click="sourceMode='local'"><Upload/>本地上传</button>
-            <button v-if="role!=='brand' && role!=='presenter'" :disabled="busy" :aria-pressed="sourceMode==='generate'" @click="sourceMode='generate'"><Sparkles/>模型生成</button>
+            <button v-if="role!=='brand' && role!=='presenter'" :disabled="busy" :aria-pressed="sourceMode==='generate'" @click="sourceMode='generate';refreshModels()"><Sparkles/>模型生成</button>
           </div>
         </div>
       <form v-if="sourceMode==='local'" @submit.prevent="importCandidate">
@@ -359,26 +405,46 @@ function stage(s: unknown) { return stages[s as string] || s }
           <button class="primary" :disabled="!file && !(role==='brand'&&brandInput.trim())">导入候选</button>
         </fieldset>
       </form>
-      <form v-else @submit.prevent="generateCandidate"><fieldset class="row wrap" :disabled="busy">
-        <select aria-label="供应商" v-model="provider" required><option value="" disabled>供应商</option><option v-for="p in options" :key="p.id" :value="p.id">{{ p.id }}</option></select>
-        <select aria-label="模型" v-model="model" required><option value="" disabled>模型</option><option v-for="m in models" :key="m" :value="m">{{ m }}</option></select>
-        <input v-if="importRole==='voice'" aria-label="音色 ID" v-model="voice" required maxlength="120" placeholder="音色 ID">
-        <input aria-label="配方说明" v-model="prompt" required maxlength="2000" placeholder="生成提示词或导入来源说明">
-        <template v-if="importRole!=='brand'">
-          <label v-for="k in referenceChoices" :key="k"><input type="checkbox" v-model="references" :value="k">参考{{ labels[k] }}</label>
-          <button type="button" class="primary" @click="generateCandidate"
-            :disabled="!models.includes(model) || model==='import' || !prompt.trim() || (importRole==='voice' && !voice.trim())">生成候选</button>
-          <small v-if="!options.some(p => p.models[channel[importRole]] !== 'import')">请先配置支持此环节的媒体服务。</small>
-        </template>
+      <form v-else @submit.prevent="generateCandidate">
+        <p v-if="loadingModels" role="status">正在读取可用模型…</p>
+        <div v-else-if="modelsFailed || !choices.length" class="inner-controls">
+          <p v-if="modelsFailed">模型列表读取失败，请重试。</p>
+          <template v-else>
+            <p>暂无可生成{{labels[role]}}的模型。</p>
+            <button type="button" class="primary" :disabled="busy" @click="emit('media')">去全局设置添加模型</button>
+          </template>
+          <button type="button" class="plain" :disabled="busy" @click="refreshModels()"><RefreshCw/>重新加载</button>
+        </div>
+        <fieldset v-else class="generation" :disabled="busy">
+          <label class="wide">生成模型
+            <select v-model="selectedModel" required aria-label="生成模型">
+              <option v-for="c in choices" :key="c.key" :value="c.key">{{c.name}} · {{c.service.id}}</option>
+            </select>
+          </label>
+          <small v-if="role==='voice'" class="wide">{{voice?'沿用当前音色':'使用默认音色'}}</small>
+          <label class="wide">{{role==='voice'?'朗读内容':'生成提示词'}}<textarea v-model="prompt" required rows="3" maxlength="2000" :placeholder="role==='voice'?'输入要朗读的文本':'描述想要的画面和风格'"></textarea></label>
+          <div class="row wide">
+            <label v-for="k in referenceChoices" :key="k"><input type="checkbox" v-model="references" :value="k">参考{{labels[k]}}</label>
+            <button class="primary" :disabled="!model || !prompt.trim()">生成候选</button>
+          </div>
         </fieldset>
       </form>
       </div>
     </section>
     </template>
-    <section v-else class="panel">
-      <div v-show="!openTask">
+    <section v-else class="production">
+      <p v-if="!productionLoaded && busy" role="status">正在读取制作资料和任务…</p>
+      <div v-if="productionLoaded" v-show="!openTask">
+      <h2>图文与视频制作</h2>
       <p v-if="data?.saved">使用 {{person.display_name}} 已保存的声音、形象、品牌、标识和片头片尾。</p>
-      <p v-else>请先在「素材」确认并保存人物身份。</p>
+      <p v-else>需要使用数字人的声音和形象时，请先在「基础完善 → 素材」保存人物版本。</p>
+      <section v-if="lessons" class="box">
+        <h3>用已审母稿制作图文和视频</h3>
+        <p>仅列出已关联原声和视频的母稿。本地制作 PDF、讲解视频、配音和字幕。重新制作会保留旧任务，成片需人工审核。</p>
+        <label>母稿<select aria-label="母稿" v-model="source" :disabled="busy"><option value="">选择知识库文档</option><option v-for="d in sources" :key="d.document_id" :value="d.document_id">{{d.title||d.rel_path}} · v{{d.current_revision}}</option></select></label>
+        <button class="primary" :disabled="busy||!source||!data?.saved" @click="produce">制作图文和视频</button>
+        <p v-if="rendering" role="status"><progress/> 本地制作中 · {{elapsed}} 秒</p>
+      </section>
       <template v-if="pipelines.length || productions.length"><h3>制作记录</h3>
       <form v-if="pipelines.length" class="row wrap article" @submit.prevent="createProduction">
         <select v-if="pipelines.length > 1" aria-label="制作流水线" v-model="pipeline">
@@ -417,14 +483,7 @@ function stage(s: unknown) { return stages[s as string] || s }
       </div>
         <p v-if="!productions.length">暂无制作记录。{{ pipelines.length ? '在上方新建制作。' : '请为当前人物加载已启用并授权的口播审核流水线。' }}</p></div>
       </template>
-      <section v-if="lessons" class="box">
-        <h3>用已审母稿制作图文和视频</h3>
-        <p>仅列出已关联原声和视频的母稿。本地制作 PDF、讲解视频、配音和字幕。重新制作会保留旧任务，成片需人工审核。</p>
-        <label>母稿<select aria-label="母稿" v-model="source" :disabled="busy"><option value="">选择知识库文档</option><option v-for="d in sources" :key="d.document_id" :value="d.document_id">{{d.title||d.rel_path}} · v{{d.current_revision}}</option></select></label>
-        <button class="primary" :disabled="busy||!source||!data?.saved" @click="produce">制作图文和视频</button>
-        <p v-if="rendering" role="status"><progress/> 本地制作中 · {{elapsed}} 秒</p>
-      </section>
-      <h3>任务</h3>
+      <h3>图文任务与历史成果</h3>
       <form v-if="articleOp" class="row wrap article" @submit.prevent="createArticle">
           <input aria-label="图文标题" v-model="articleTitle" maxlength="200" placeholder="标题，留空用文档一级标题">
           <input hidden ref="articlePick" type="file" multiple accept=".md,.txt,.png,.jpg,.jpeg,.gif,.webp" @change="onArticlePick">
@@ -433,10 +492,10 @@ function stage(s: unknown) { return stages[s as string] || s }
           <small>一篇 .md 或 .txt，可带最多 20 张图。生成的图文包和预览会作为产物出现，等待审核。</small>
       </form>
       <div class="list"><button v-for="t in tasks" :key="t.task_id as string" class="row task-row" :aria-current="openTask===t.task_id" @click="openTask = openTask===t.task_id ? '' : (t.task_id as string)"><small>{{ t.title }}</small>{{state(t.state)}}<span class="spacer"></span><small>{{ (t.task_id as string).slice(-8) }}</small></button>
-        <p v-if="!tasks.length">暂无任务。可在此创建图文任务，或前往「工作」新建目标。</p></div>
+        <p v-if="!tasks.length">暂无任务。可在此创建图文任务，或前往「工作台」安排工作。</p></div>
       </div>
       <div id="open-review"></div>
-      <TaskDetail v-if="openTask" :key="openTask" :person="id" :task="openTask" @busy="busy=$event" @close="openTask=''" @changed="reloadLists" @open="openTask = $event" />
+      <TaskDetail @improve="(page,id,title)=>emit('improve',page,id,title)" v-if="openTask" :key="openTask" :person="id" :task="openTask" @busy="busy=$event" @close="openTask=''" @changed="reloadLists" @open="openTask = $event" />
     </section>
   </div>
 </template>
@@ -500,4 +559,16 @@ form.row select { width: auto; flex: none }
   .materials .steps .glyph{width:30px;height:32px}
   .materials .steps button>svg{display:none}
 }
+.generation{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))}
+.generation .wide{grid-column:1/-1}
+.materials .generation :is(select,input:not([type=checkbox])){width:100%}
+.production{overflow-wrap:anywhere;min-width:0}
+.production h2{font-size:20px;margin:0 0 8px}
+.production .box{display:grid;gap:12px;margin-top:18px;background:#eef7f3;padding:18px;border-radius:14px;grid-template-columns:minmax(0,1fr)}
+.production .box h3{margin:0;font-size:16px}
+.production .box select,.production form.row select{max-width:100%;text-overflow:ellipsis}
+.production .box button{justify-self:start}
+.production :is(p,small){line-height:1.65}
+.production .task-row{flex-wrap:wrap}
+.production button{max-width:100%;overflow-wrap:anywhere}
 </style>

@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { BookOpen, Brain, GraduationCap, Upload } from 'lucide-vue-next'
 import { onMounted, ref } from 'vue'
 import { api, date, explain } from './api'
 const props = defineProps<{person:string}>()
 const emit = defineEmits<{busy:[value:boolean]}>()
 const base = 'people/' + props.person + '/'
 const sections = {documents:'知识库', memories:'长期记忆', growth:'学习记录'}
+const icons={documents:BookOpen,memories:Brain,growth:GraduationCap}
+const hints={documents:'缺少资料，补充参考文档',memories:'反复纠正，记住事实和偏好',growth:'表现不稳，练习并评测技能'}
+const picker=ref<HTMLInputElement>()
 type Panel = keyof typeof sections
 type Entry = {content:string;category:string}
 type Memories = {pending:(Entry & {candidate_id:string; created_at:string})[];active:(Entry & {memory_id:string})[]}
@@ -87,38 +91,62 @@ function decide(payload:Record<string,string>){
 }
 </script>
 <template>
-<section class="pane growth">
-  <div class="row wrap"><button v-for="(label,k) in sections" :key="k" :class="{primary:panel===k}" :disabled="busy" @click="open(k)">{{ label }}</button></div>
+<section class="inner growth">
+  <div class="paths">
+    <button v-for="(label,k) in sections" :key="k" :aria-pressed="panel===k" :disabled="busy" @click="open(k)">
+      <span class="glyph" :class="k==='growth'?'orange':k==='memories'?'violet':'blue'"><component :is="icons[k]"/></span>
+      <span>{{label}}<small>{{hints[k]}}</small></span>
+    </button>
+  </div>
   <p v-if="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
   <fieldset :disabled="busy">
     <template v-if="panel==='documents'">
-      <h3>人物资料 · {{ docs.length }}</h3>
-      <label>导入 UTF-8 文档副本 · Markdown 或 TXT，最多 50 万字<input type="file" accept=".md,.txt" @change="upload"></label>
-      <form class="row" @submit.prevent="search"><input aria-label="搜索知识库" v-model.trim="query" placeholder="输入关键词查找原文" maxlength="200"><button :disabled="!query">搜索</button></form>
+      <div class="surface flow">
+        <div class="row"><h3>知识库</h3><span class="pill">{{docs.length}} 份文档</span><span class="spacer"/>
+          <input hidden ref="picker" type="file" accept=".md,.txt" @change="upload">
+          <button class="primary" @click="picker?.click()"><Upload/>导入资料</button>
+        </div>
+        <small>支持 UTF-8 编码的 Markdown 和 TXT 文档，最多 50 万字、2 MB。</small>
+        <form class="row" @submit.prevent="search"><input aria-label="搜索知识库" v-model.trim="query" placeholder="输入关键词查找原文" maxlength="200" @input="hits=[];notice=''"><button :disabled="!query">搜索</button></form>
+      </div>
+      <div class="surface">
+      <p v-if="!docs.length&&!busy">还没有资料。可先导入一篇审核过的文章。</p>
       <article v-for="h in hits" :key="h.source_id+h.chunk_id"><small>{{ docs.find(d=>d.document_id===h.source_id)?.rel_path || h.source_id }} · {{ h.heading_path }}</small>{{ h.text }}</article>
       <details v-if="docs.length" open><summary>文档列表</summary><article v-for="d in docs" :key="d.document_id">{{ d.rel_path }} · 版本 {{ d.current_revision }}</article></details>
+      </div>
     </template>
     <template v-else-if="panel==='memories'">
-      <h3>记录一条事实或偏好</h3>
+      <div class="surface flow">
+      <h3>希望下次记住什么？</h3>
+      <small>提交后先进入待确认列表，确认记住后才会生效。</small>
       <form @submit.prevent="decide({action:'propose',category,content})">
         <textarea aria-label="记忆内容" v-model.trim="content" maxlength="2000" placeholder="例如，讲解数据库概念时先给出实例"></textarea>
-        <div class="row"><select aria-label="类别" v-model="category"><option value="preference">偏好</option><option value="fact">事实</option></select><button :disabled="!content">加入待确认</button></div>
+        <div class="row"><select aria-label="类别" v-model="category"><option value="preference">偏好</option><option value="fact">事实</option></select><button class="primary" :disabled="!content">加入待确认</button></div>
       </form>
+      </div>
+      <div class="surface">
       <h3>待确认 · {{ memories.pending.length }}</h3>
       <article v-for="m in memories.pending" :key="m.candidate_id">
         <small>{{ labels[m.category] }} · {{ date(m.created_at) }}</small>{{ m.content }}
         <div class="row"><button v-if="m.category!=='rule'" @click="decide({action:'accept',candidate:m.candidate_id})">确认记住</button><small v-else>请通过学习评估流程确认规则</small><button @click="decide({action:'reject',candidate:m.candidate_id})">退回</button></div>
       </article>
-      <h3>生效中 · 最多显示 100 条</h3>
+      <small v-if="!memories.pending.length">没有待确认的记忆。</small>
+      </div>
+      <div class="surface">
+      <h3>生效中 · {{memories.active.length}} 条（最多显示 100 条）</h3>
       <article v-for="m in memories.active" :key="m.memory_id"><small>{{ labels[m.category] }}</small>{{ m.content }}<button @click="decide({action:'expire',memory:m.memory_id})">停止使用</button></article>
+      </div>
     </template>
     <template v-else>
-      <h3>新建学习目标</h3>
+      <div class="surface flow">
+      <h3>新建学习目标</h3><small>设定目标，选择练习文档进行评测，通过后由你确认掌握。</small>
       <form @submit.prevent="learn('start')">
         <label>技能名称<input required maxlength="80" v-model.trim="name" placeholder="例如，整理会议纪要"></label>
         <label>学习目标<textarea required maxlength="500" v-model.trim="goal" placeholder="例如，列出决策、负责人和截止日期"></textarea></label>
         <button class="primary" :disabled="!name || !goal">开始学习</button>
       </form>
+      </div>
+      <div class="surface">
       <h3>已掌握 {{ history.skills.filter(s=>s[1]==='mastered').length }} / {{ history.skills.length }} 项技能</h3>
       <article v-for="([title,state,id,target,suite]) in history.skills" :key="id">
         <strong>{{ title }} · {{ labels[state] || state }}</strong><p>{{ target }}</p>
@@ -142,15 +170,28 @@ function decide(payload:Record<string,string>){
           </form>
         </template>
       </article>
+      </div>
+      <div class="surface">
       <h3>最近学习记录</h3><p v-if="!history.activities.length">尚未记录学习活动。</p>
       <article v-for="([goal,status,time],i) in history.activities" :key="i"><small>{{ date(time) }} · {{ labels[status] || status }}</small>{{ goal }}</article>
+      </div>
     </template>
   </fieldset>
 </section>
 </template>
 <style scoped>
-fieldset{border:0;padding:0;min-width:0}
-h3,form,details{margin:22px 0 12px}
+fieldset{border:0;padding:0;min-width:0;margin:18px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.paths{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.paths button{text-align:left;justify-content:start;padding:18px;border-radius:14px;font-size:16px}
+.paths button[aria-pressed=true]{background:#f5fffb;border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
+.paths small{font-size:12px;margin-top:4px;font-weight:400}
+form{display:grid;gap:14px}
+form.row input,.row select{flex:1 1 150px}
+form.row{display:flex}
+form label{min-width:0}
+.growth .surface>h3+small{margin-top:8px}
+.growth select{max-width:100%}
+@media(max-width:760px){.paths{gap:6px}.paths button{justify-content:center;font-size:14px;padding:12px 2px}.paths small,.paths .glyph{display:none}}
 article{border-bottom:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere;white-space:pre-wrap}
 article small{margin-bottom:6px}
 article button{margin-top:10px}

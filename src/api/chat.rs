@@ -35,15 +35,49 @@ impl ChatModel for TimedModel {
 
 #[derive(Deserialize)]
 pub(super) struct Profile {
+    #[serde(default)]
     id: String,
+    #[serde(default)]
     provider: String,
     model: String,
     endpoint: String,
     key: Option<String>,
 }
 
-pub(super) async fn model(State(ws): State<Shared>, Json(input): Json<Profile>) -> Data {
+pub(super) async fn model(State(ws): State<Shared>, Json(mut input): Json<Profile>) -> Data {
     let _guard = ws.lock()?;
+    if input.provider.is_empty() {
+        input.provider = if input.endpoint.trim_end_matches('/').ends_with(":11434")
+            && input.key.as_deref().unwrap_or("").is_empty()
+        {
+            "ollama"
+        } else {
+            "openai-compatible"
+        }
+        .into();
+    }
+    if input.id.is_empty() {
+        let existing = app::providers::list(&ws.pool, &ws.root).await?;
+        let slug: String = input
+            .model
+            .chars()
+            .take(64)
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let base = format!("model-{slug}");
+        input.id = base.clone();
+        let mut n = 2;
+        while existing.iter().any(|p| p["id"] == input.id) {
+            input.id = format!("{base}-{n}");
+            n += 1;
+        }
+    }
     if !safe_id(&input.id)
         || input.id == "mock"
         || !matches!(input.provider.as_str(), "ollama" | "openai-compatible")
@@ -88,7 +122,7 @@ pub(super) async fn model(State(ws): State<Shared>, Json(input): Json<Profile>) 
     app::model::upsert(
         &ws.pool,
         &ModelProfile {
-            id: input.id,
+            id: input.id.clone(),
             provider: input.provider,
             model: text(&input.model, 256)?.into(),
             endpoint: Some(endpoint.into()),
@@ -98,7 +132,7 @@ pub(super) async fn model(State(ws): State<Shared>, Json(input): Json<Profile>) 
         },
     )
     .await?;
-    Ok(Json(json!({"ok":true})))
+    Ok(Json(json!({"ok":true,"id":input.id})))
 }
 
 async fn owned(ws: &Workspace, id: &str, cid: &str) -> Result<Conversation> {

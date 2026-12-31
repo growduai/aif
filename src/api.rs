@@ -186,6 +186,7 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             post(capabilities::uninstall),
         )
         .route("/api/models", post(chat::model))
+        .route("/api/media-models", get(studio::media_models))
         .route("/api/people", post(create))
         .route("/api/import", post(files::import).layer(upload_limit))
         .route("/api/people/{id}", get(detail))
@@ -343,10 +344,14 @@ async fn home(State(ws): State<Shared>) -> Data {
         .filter(|m| m.id != "mock")
         .map(|m| json!({"id":m.id,"provider":m.provider,"model":m.model}))
         .collect();
+    let counts: Vec<(String,i64,i64,i64)> = sqlx::query_as(
+        "SELECT person_id, SUM(state='ReviewRequired'), SUM(state IN ('NeedsHuman','Failed','Paused')), SUM(state='Running') FROM tasks GROUP BY person_id"
+    ).fetch_all(&ws.pool).await.map_err(AipError::Db)?;
     let mut people = vec![];
     for p in app::person::list(&ws.pool).await? {
         let completion = completion(&ws, &p).await?;
-        people.push(json!({"person_id":p.person_id,"display_name":p.display_name,"bio":p.bio,"gender":p.gender,"age":p.age,"birth_month":p.birth_month,"current_branch":p.current_branch,"lifecycle_state":p.lifecycle_state,"completion":completion}));
+        let work = counts.iter().find(|row|row.0==p.person_id).map(|(_,review,attention,running)|json!({"review":review,"attention":attention,"running":running}));
+        people.push(json!({"work":work,"person_id":p.person_id,"display_name":p.display_name,"bio":p.bio,"gender":p.gender,"age":p.age,"birth_month":p.birth_month,"current_branch":p.current_branch,"lifecycle_state":p.lifecycle_state,"completion":completion}));
     }
     Ok(Json(
         json!({"workspace":ws.root.file_name().unwrap_or_default().to_string_lossy(), "people":people,

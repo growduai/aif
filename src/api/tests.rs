@@ -1223,3 +1223,27 @@ async fn citations_use_owned_revision_and_include_tables() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn global_chat_profile_supplies_media_without_copying_credentials() {
+    let (root, app) = setup().await;
+    let path = person(&app).await;
+    let profile = json!({"model":"MiniMax-M3.1-Flash","endpoint":"https://api.minimaxi.com/v1","key":"fixture-secret"});
+    let id = json_call(&app, "/api/models", profile.clone()).await["id"].clone();
+    assert!(id.is_string());
+    let mut other = profile;
+    other["endpoint"] = json!("https://api.minimaxi.com.example.org/v1");
+    json_call(&app, "/api/models", other).await;
+    let list = json_call(&app, "/api/media-models", Value::Null).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["id"], id);
+    assert_eq!(list[0]["models"]["tts"], "speech-2.8-hd");
+    let studio = json_call(&app, &format!("{path}/studio"), Value::Null).await;
+    assert!(studio["providers"].as_array().unwrap().contains(&list[0]));
+    assert!(!studio.to_string().contains("fixture-secret"));
+    assert!(
+        !std::fs::read_to_string(root.path().join("config/models.json"))
+            .unwrap_or_default()
+            .contains("fixture-secret")
+    );
+}

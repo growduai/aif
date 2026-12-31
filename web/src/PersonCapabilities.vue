@@ -39,7 +39,7 @@ function toggle(c: PersonCapability) {
     <div class="inner-head">
       <div>
         <div class="inner-title"><h2>人物能力</h2><span class="pill ok" v-if="rows">已加载 {{count}} / {{rows.length}}</span></div>
-        <p>开关只影响当前数字人。安装新的扩展，请使用顶部的「能力管理」。</p>
+        <p>开关只影响当前数字人。安装新的扩展，请使用「扩展管理」。</p>
       </div>
       <label class="search"><Search/><input type="search" v-model="query" aria-label="搜索能力" placeholder="搜索名称或用途"></label>
     </div>
@@ -60,7 +60,7 @@ function toggle(c: PersonCapability) {
               :disabled="busy || (!c.loaded && blocked(c))" @click="toggle(c)"><i/></button>
           </div>
           <p>{{c.description || c.operations.join(' · ') || '暂无说明'}}</p>
-          <small v-if="blocked(c)" class="issue">{{c.issues.join('；')||'请先在能力管理中启用'}}</small>
+          <small v-if="blocked(c)" class="issue">{{c.issues.join('；')||'请先在扩展管理中启用'}}</small>
           <div class="row">
             <span class="pill" :class="blocked(c)?'warn':c.loaded?'ok':''">{{blocked(c)?'需要配置':c.loaded?'已加载':'未加载'}}</span>
             <span class="spacer"/>
