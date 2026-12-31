@@ -68,6 +68,11 @@ jobs:
       # 而 actions 不支持给 uses 步骤设 working-directory，工作区根目录没有 Cargo.toml。
       # 从零构建约五分钟，缓存收益抵不上这个坑。
 
+      - name: 验证 AIP 工作区兼容性及 AIF 工作流程
+        run: |
+          cargo test --locked --manifest-path repo/aip/Cargo.toml --test backup_restore --test workspace_init --test workspace_preflight
+          cargo test --locked --manifest-path repo/aif/Cargo.toml -- --test-threads=1
+
       - name: 构建（aarch64 / x86_64 / universal2）
         working-directory: repo/aif
         run: |
@@ -85,6 +90,7 @@ jobs:
           set -euo pipefail
           VER="${TAG#v}"
           COMMIT=$(git -C repo/aif rev-parse HEAD)
+          AIP_COMMIT=$(git -C repo/aip rev-parse HEAD)
           pkg() { # $1=二进制路径 $2=制品短名 $3=target 描述
             local stage="aif-${VER}"
             rm -rf "${stage}" && mkdir -p "${stage}/docs"
@@ -95,6 +101,7 @@ jobs:
               echo "package:   ${stage}-$2"
               echo "version:   ${VER} (tag ${TAG})"
               echo "commit:    ${COMMIT}"
+              echo "aip:       ${AIP_COMMIT}"
               echo "target:    $3"
               echo "rustc:     $(rustc -vV | sed -n 's/^release: *//p')"
               echo "built_at:  $(date -u '+%Y-%m-%dT%H:%M:%SZ')"

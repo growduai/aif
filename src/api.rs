@@ -123,7 +123,7 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
                 result => break result?,
             }
         };
-        app::open_workspace(&root).await?
+        app::open_workspace_with_backup(&root).await?
     };
     let upload_limit = DefaultBodyLimit::max(32 * 1024 * 1024);
     let install_limit = DefaultBodyLimit::max(64 * 1024 * 1024);
