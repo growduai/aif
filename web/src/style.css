@@ -1,6 +1,6 @@
 :root {
-  font: 15px/1.6 system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  color: #202e2b; background: #f8f8f4; --green: #19594a; --muted: #63736d;
+  font: 100%/1.65 system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: #202e2b; background: #f8f8f4; --green: #19594a; --muted: #52655e;
   --line: #dfe4de; --mint: #e6efe8; --paper: #fff;
 }
 * { box-sizing: border-box }

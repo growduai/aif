@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import Fields from './Fields.vue'
+import {readable} from './readable'
 import { computed, onMounted, onUnmounted, ref, toRefs, nextTick } from 'vue'
 import { Paperclip, ArrowRight, ChevronLeft, Check, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { api, explain, type Model, type PersonCapability } from './api'
@@ -221,7 +223,7 @@ function act(action:string,extra:object={}){
           <div class="row"><button @click="act('history')">查看历史</button><button @click="emit('capabilities')">检查能力</button></div>
         <p v-if="preview">预计 {{preview.route.length}} 步，剩余 {{preview.available}} 步 {{preview.route.length>preview.available?' · 预算不足':''}}</p>
         <ol><li v-for="(r,i) in preview?.route||job.plan" :key="i">{{r.provider}} · {{r.operation}} · {{r.input}} → {{r.output}}</li></ol>
-        <details v-for="e in records" :key="e.at+e.event"><summary>{{e.at}} · {{e.event}}</summary><pre>{{JSON.stringify(e.data,null,2)}}</pre></details>
+        <details v-for="e in records" :key="e.at+e.event"><summary>{{e.at}} · {{readable(e.event)}}</summary><Fields :value="e.data"/></details>
         </details>
         <details v-if="!ended"><summary>更多操作</summary><button class="danger" @click="act('cancel')">取消目标</button></details>
        </article>

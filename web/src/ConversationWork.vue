@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {taskName,readable} from './readable'
 import {onMounted,onUnmounted,ref} from 'vue'
 import {api,date,explain,stateLabel,type Message} from './api'
 import {label} from './work'
@@ -45,7 +46,7 @@ function parent(t:Task){
   return data.value?.tasks.find(row=>row.id===t.parent)?.title||data.value?.goals.find(row=>row.id===t.goal)?.title
 }
 const names:Record<string,string>={snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.list':'查询能力','capability.propose':'提出任务'}
-const name=(s:string)=>names[s]||stateLabel(s)
+const name=(s:string)=>names[s]||readable(stateLabel(s))
 </script>
 <template>
   <button v-if="error" @click="load">{{error}} · 重试加载工作记录</button>
@@ -58,12 +59,12 @@ const name=(s:string)=>names[s]||stateLabel(s)
     <article v-for="g in data.goals" :key="g.id">
       <small>{{source(g)}}</small>
       <b>{{g.title}} · {{label(g.state)}}</b>
-      <details><summary>目标历程</summary><div v-for="(e,i) in g.events" :key="i">{{date(e.at)}} · {{e.event}} · {{label(e.state)}}</div></details>
+      <details><summary>目标历程</summary><div v-for="(e,i) in g.events" :key="i">{{date(e.at)}} · {{readable(e.event)}} · {{label(e.state)}}</div></details>
       <button @click="emit('go','目标',g.id)">查看目标</button>
     </article>
     <article v-for="t in data.tasks" :key="t.id">
-      <small>{{parent(t)?'来自 · '+parent(t):source(t)}}</small>
-      <b>{{t.title}} · {{stateLabel(t.state)}}</b>
+      <small>{{parent(t)?'来自 · '+taskName(parent(t)||''):source(t)}}</small>
+      <b>{{taskName(t.title)}} · {{t.reviews.at(-1)?.status==='returned'?'已退回，等待修改':stateLabel(t.state)}}</b>
       <details><summary>执行与审核 · {{t.events.length}} 条记录</summary>
         <div v-for="(e,i) in t.events" :key="i">{{date(e.at)}} · {{name(e.event).replace('step:','步骤 ').replace('review:','审核 #')}} · {{name(e.state)}}</div>
         <div v-for="r in t.reviews" :key="r.revision">第 {{r.revision}} 版 · {{name(r.status)}} {{r.note}}
@@ -71,7 +72,7 @@ const name=(s:string)=>names[s]||stateLabel(s)
         </div>
       </details>
       <small v-if="t.files.length">产物 · {{t.files.map(f=>f.name||f.kind).join('、')}}</small>
-      <button @click="emit('go','记录',t.id)">{{t.state==='ReviewRequired'?'查看并审核':t.state==='Planned'?'查看待确认任务':'查看任务与产物'}}</button>
+      <button @click="emit('go','记录',t.id)">{{t.reviews.at(-1)?.status==='returned'?'查看退回意见':t.state==='ReviewRequired'?'查看并审核':t.state==='Planned'?'查看待确认任务':'查看任务与产物'}}</button>
     </article>
   </section>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContentView from './ContentView.vue'
 import { PenLine, Eye, NotebookPen, RotateCcw, CircleCheck, History as HistoryIcon, Archive, UserRoundPen } from 'lucide-vue-next'
 import PersonDetails from './PersonDetails.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, watch, ref } from 'vue'
@@ -393,7 +394,7 @@ function download() {
             <div v-for="(msg,index) in messages" :key="index" class="message" :class="msg.role">
               <img v-if="msg.role==='assistant'" :src="image" :alt="person.display_name">
               <div v-if="msg.role==='assistant'" class="response">
-                <div class="markdown" v-html="render(msg.content) || (busy ? '正在回复…' : '（空消息）')"></div>
+                <ContentView :text="msg.content"><div class="markdown" v-html="render(msg.content) || (busy ? '正在回复…' : '（空消息）')"></div></ContentView>
                 <div class="reply-links" v-if="msg.content && !busy">
                   <button v-if="msg.tools?.some(t=>t.startsWith('code.'))" @click="viewProjects">查看项目文件</button>
                   <button v-if="msg.tools?.includes('memory.propose')" @click="learningPanel='memories';navigate('成长')">审核记忆</button>

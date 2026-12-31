@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContentView from './ContentView.vue'
 import { onMounted, ref } from 'vue'
 import { api, explain, type Model } from './api'
 import { ask } from './work'
@@ -102,7 +103,7 @@ async function generate(){
       <h3>隔离测试</h3>
       <small>只包含已保存的 Python 文件。请先查看快照，再确认执行。</small>
       <div class="row wrap"><button @click="run(snap)">检查快照</button><button :disabled="!snapshot" @click="run(test)">确认并运行测试</button></div>
-      <small>{{snapshot}}</small><pre v-if="report">{{report}}</pre>
+      <small>{{snapshot}}</small><ContentView v-if="report" :text="report"/>
     </template>
   </fieldset>
 </section>

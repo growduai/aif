@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {taskName} from './readable'
 import { computed, onMounted, onBeforeUnmount, ref, watch, toRefs } from 'vue'
 import { Plus, ChevronRight, ArrowRight, RefreshCw, ClipboardCheck, FileText, Target, Clapperboard, Search, CircleAlert } from 'lucide-vue-next'
 import { api, date, explain, stateLabel, type TaskDetail } from './api'
@@ -23,7 +24,7 @@ function group(row:Row){
 const count=(key:string)=>rows.value.filter(r=>group(r)===key).length
 const priority=computed(()=>rows.value.find(r=>rank(r)===0)||rows.value.find(r=>rank(r)===1))
 const highlight=computed(()=>!query.value.trim()&&filter.value==='全部'?priority.value:undefined)
-const visible=computed(()=>rows.value.filter(r=>r!==highlight.value && (filter.value==='全部'||group(r)===filter.value)&&r.title.toLowerCase().includes(query.value.trim().toLowerCase())).sort((a,b)=>rank(a)-rank(b)))
+const visible=computed(()=>rows.value.filter(r=>r!==highlight.value && (filter.value==='全部'||group(r)===filter.value)&&(r.title+' '+taskName(r.title)).toLowerCase().includes(query.value.trim().toLowerCase())).sort((a,b)=>rank(a)-rank(b)))
 const stamp=(r:Row)=>r.created_at?date(r.created_at):'#'+r.task_id.slice(-6)
 function rank(r:Row){return ({待审核:0,需处理:1,进行中:2} as Record<string,number>)[group(r)]??3}
 const goals=computed(()=>board.value?.jobs.filter(g=>!['completed','cancelled'].includes(g.status))||[])
@@ -62,7 +63,7 @@ onBeforeUnmount(()=>window.clearInterval(timer))
     <p v-if="error" role="alert">{{error}}</p>
     <div class="focus-task" v-if="highlight">
       <div class="row"><span class="signal"/>{{rank(highlight)===0?'等待你审核':'需要你处理'}}<span class="focus-time">{{stamp(highlight)}}</span></div>
-      <h2>{{highlight.title||'未命名任务'}}</h2>
+      <h2>{{taskName(highlight.title)||'未命名任务'}}</h2>
       <button class="primary" @click="task=highlight.task_id">{{rank(highlight)===0?'审核成果':'查看原因'}}<ArrowRight/></button>
     </div>
     <div v-else-if="!loading && !error && !rows.length && !goals.length" class="focus-task">
@@ -82,7 +83,7 @@ onBeforeUnmount(()=>window.clearInterval(timer))
         <div class="queue">
           <button class="entry" v-for="r in visible.slice(0,limit)" :key="r.task_id" @click="task=r.task_id">
             <span class="glyph" :class="rank(r)===1?'rose':rank(r)===0?'orange':'blue'"><ClipboardCheck v-if="rank(r)===0"/><CircleAlert v-else-if="rank(r)===1"/><FileText v-else/></span>
-            <span class="name">{{r.title||'未命名任务'}}<small>{{stamp(r)}}</small></span>
+            <span class="name">{{taskName(r.title)||'未命名任务'}}<small>{{stamp(r)}}</small></span>
             <span class="status" :class="'s'+rank(r)">{{stateLabel(r.state)}}</span><ChevronRight/>
           </button>
         </div>

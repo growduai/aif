@@ -99,3 +99,14 @@ dialog.project-results{width:min(950px,94vw)}
 .reply-links .copy-reply{background:none;border:0;color:var(--muted);gap:5px}
 .copy-reply svg{width:14px;height:14px}
 .thread-detail[open]{width:min(920px,94vw);max-height:88dvh;overflow:auto;padding:clamp(12px,3vw,28px);overscroll-behavior:contain}.thread-detail iframe{max-width:100%}
+
+/* Reading hierarchy for conversation, task review and setup */
+#app .thread .message,#app .thread .markdown,#app .composer textarea{font-size:1.0625rem;line-height:1.78}
+#app :is(.inner,.task,.trace,.project-results) :is(p,li,textarea,input,select),#app .trace,#app .task{font-size:1rem;line-height:1.7}
+#app :is(.inner,.task,.thread,.rail,.project-results) :is(button,label,summary){font-size:.9375rem;line-height:1.5}
+#app :is(.inner,.thread,.rail,.task) :is(small,.hint,.badge),#app .trace details div{font-size:.875rem;line-height:1.6}
+#app .task h3{font-size:1.25rem}
+#app .task :is(summary,button){cursor:pointer}
+#app .task pre,#app .inner pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9375rem;line-height:1.65}
+#app .task .row{flex-wrap:wrap}
+#app .task button{max-width:100%;white-space:normal}

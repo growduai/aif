@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import TaskBrief from './TaskBrief.vue'
+import ContentView from './ContentView.vue'
+import {readable,taskName} from './readable'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { render } from './render'
 import { Upload, X, Download, FileText, Film, AudioLines, Image, BookOpen } from 'lucide-vue-next'
@@ -200,13 +203,14 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
 
 <template>
   <section class="task" aria-label="任务详情">
-    <div class="row"><h3>{{ data?.task.title || '任务详情' }}</h3><small v-if="data">{{ stateLabel(state) }} · {{ data.task.task_id.slice(-8) }}</small>
+    <div class="row"><h3>{{ taskName(data?.task.title || '任务详情') }}</h3><small v-if="data">{{data.review?.status==='returned'?'已退回，等待修改':stateLabel(state)}}</small>
       <span class="spacer"></span><button v-if="data?.conversation" :disabled="busy" @click="emit('conversation',data.conversation)">回到发起对话</button><button class="plain" :disabled="busy" @click="emit('close')"><X/> 收起</button></div>
     <p v-if="!data && !error">正在读取…</p>
     <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
     <template v-if="data">
       <p v-if="data.task.stop_reason && ['Paused', 'NeedsHuman', 'Failed'].includes(state)" class="stop">停止原因：{{ data.task.stop_reason }}</p>
-      <p v-if="data.task.goal" class="goal">{{ data.task.goal }}</p>
+      <TaskBrief v-if="data.task.goal && state==='Planned'" :goal="data.task.goal" planned/>
+      <details v-else-if="data.task.goal"><summary>查看原始任务要求</summary><small>任务编号 {{data.task.task_id}}</small><TaskBrief :goal="data.task.goal" :planned="false"/></details>
       <p role="alert" v-if="data.verified===false">交付记录或文件校验失败，请先检查原始产物。已暂停审核和配音。</p>
       <small v-else-if="data.verified && data.artifacts.length">已复核登记的交付证据 · 内容质量仍需审核</small>
       <template v-if="data.artifacts.length">
@@ -252,7 +256,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
           <small>只读检查：核对交付物摘要及当前已实现的检查项，不上传不发布；检查通过不代表平台最终接受。</small>
         </form>
         <p v-if="report" class="stop">{{ reportSummary }}</p>
-        <pre v-if="report" class="report">{{ report }}</pre>
+        <details v-if="report"><summary>查看检查详情</summary><ContentView :text="report"/></details>
         <form v-if="submitFor && adding" class="check" @submit.prevent="addAccount">
           <h4>添加公众号账号</h4>
           <small>本工作区的数字人共用账号。密钥明文保存在本机 config/accounts.json，请妥善保管工作区和备份。</small>
@@ -292,12 +296,12 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
             <small>自动使用人物标识、片头和片尾。视频单独审核。</small>
           </template>
         </section>
-        <h4>{{interactive?'互动作品':'口播稿'}} · 第 {{ data.review.revision }} 版 <span :class="['badge', data.review.status]">{{ data.review.status }}</span></h4>
+        <h4>{{interactive?'互动作品':'口播稿'}} · 第 {{ data.review.revision }} 版 <span :class="['badge', data.review.status]">{{readable(data.review.status)}}</span></h4>
         <p v-if="data.review.note" class="stop">退回理由：{{ data.review.note }}</p>
         <textarea v-if="mode==='revise'" v-model="body" rows="14" aria-label="修订口播稿"></textarea>
         <details v-else-if="interactive"><summary>核对作品源文件 · JSON</summary><pre>{{ data.review.body }}</pre></details>
-        <pre v-else>{{ data.review.body }}</pre>
-        <p v-if="interactive && data.review.status==='returned'">请修改 JSON 后重新上传，生成新版预览。</p>
+        <ContentView v-else :text="data.review.body"/>
+        <p v-if="interactive && data.review.status==='returned'">已退回。请回到发起对话说明修改要求，或上传修订后的作品源文件。</p>
         <p v-if="interactive && data.review.status==='accepted'">已通过审核，可下载互动网页。通过制作流程创建的作品也可回到制作记录生成交付文件。</p>
         <p v-if="mode==='revise'" class="hint">保存后生成新一版待审稿，与当前稿相同的内容会被拒绝。</p>
       </template>
@@ -325,8 +329,8 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
       </details>
       <details :open="!data.artifacts.length && !data.review"><summary>执行步骤与校验记录</summary>
       <ol class="steps-list">
-        <li v-for="s in data.task.steps" :key="s.step_id"><code>{{ s.ordinal }}</code><strong>{{ s.kind }}</strong><span :class="['badge', s.status]">{{ s.status }}</span>
-          <small v-if="summary(s.verify_result)">校验 {{ summary(s.verify_result) }}</small><small v-else-if="summary(s.output_refs)">产物 {{ summary(s.output_refs) }}</small>
+        <li v-for="s in data.task.steps" :key="s.step_id"><code>{{ s.ordinal+1 }}</code><strong>{{ readable(s.kind) }}</strong><span :class="['badge', s.status]">{{readable(s.status)}}</span>
+          <details v-if="summary(s.verify_result)||summary(s.output_refs)"><summary>查看步骤详情</summary><ContentView :text="JSON.stringify(s.verify_result||s.output_refs)"/></details>
           <template v-if="can('resolve') && ['pending', 'running', 'done'].includes(s.status)">
             <button v-if="s.status !== 'done'" :class="{ plain: s.status !== 'pending' }" @click="startResolve(s.step_id)">已在外部完成，补填证据</button>
             <button v-else class="plain" @click="startResolve(s.step_id)">修正证据引用</button>
