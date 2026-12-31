@@ -146,7 +146,18 @@ async function loadProductions() {
 }
 // 任务动作会改变制作阶段（接受口播稿、完成任务），列表一起刷新
 async function reloadLists() { await loadTasks(); await loadProductions() }
+type ExternalCall={id:string;kind:string;provider:string;state:string;at:string}
+const calls=ref<ExternalCall[]>([])
+const kinds:Record<string,string>={video:'视频',image:'图片',voice:'配音',speech:'分段配音',voice_candidate:'音色试听',chat:'对话'}
+async function refreshCalls(){
+  calls.value=await api<ExternalCall[]>(path+'/external-calls')
+}
+function releaseCall(c:ExternalCall){
+  if(!window.confirm('确认已在服务商核实本次请求未执行？误解除可能重复计费。解除后不会自动发起请求。'))return
+  run(async()=>{calls.value=await api<ExternalCall[]>(path+'/external-calls/'+c.id+'/release',{confirmed_unfulfilled:true})})
+}
 async function load() {
+  if(props.identity)await refreshCalls()
   data.value = await (await request(`${path}/studio`)).json()
   if(props.identity)return
   ops.value = await (await request('operations')).json()
@@ -344,6 +355,16 @@ function stage(s: unknown) { return stages[s as string] || s }
   <div class="workshop" :class="{materials:identity}">
     <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
     <template v-if="identity">
+      <details class="surface" :open="!!calls.length">
+        <summary>待核实的外部调用 · {{calls.length}}</summary>
+        <button :disabled="busy" @click="run(refreshCalls)">刷新记录</button>
+        <article v-for="c in calls" :key="c.id">
+          <b>{{kinds[c.kind]||c.kind}} · {{c.provider}}</b> {{date(c.at)}} · {{c.id.slice(-8)}}
+          <p v-if="c.state==='submitted'">已取得视频任务编号，使用原参数继续生成时将查询已有任务。</p>
+          <template v-else><p>请求进行中或结果未知。请先核对服务商记录，避免重复计费。</p>
+          <button :disabled="busy" @click="releaseCall(c)">已核实未执行，解除拦截</button></template>
+        </article>
+      </details>
     <div class="inner-head">
       <div><div class="inner-title"><h2>人物素材</h2><span v-if="data" class="pill" :class="ready?'ok':'warn'">{{data.confirmed}} / {{data.total}} 项已确认</span></div>
         <p v-if="data && pending.length">还有 {{pending.length}} 项需要完善，选择下方素材继续。</p>

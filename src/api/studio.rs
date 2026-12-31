@@ -430,3 +430,29 @@ async fn media_options(ws: &Workspace) -> Result<Vec<Value>> {
 pub(super) async fn media_models(State(ws): State<Shared>) -> Data {
     Ok(Json(json!(media_options(&ws).await?)))
 }
+
+pub(super) async fn outstanding(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
+    ws.person(&id).await?;
+    Ok(Json(json!(
+        app::external_calls::outstanding(&ws.pool, &id).await?
+    )))
+}
+#[derive(serde::Deserialize)]
+pub(super) struct Verification {
+    confirmed_unfulfilled: bool,
+}
+pub(super) async fn release_call(
+    State(ws): State<Shared>,
+    Path((id, call)): Path<(String, String)>,
+    Json(v): Json<Verification>,
+) -> Data {
+    if !v.confirmed_unfulfilled {
+        return Err(invalid("请先核实服务商未执行请求。"));
+    }
+    let _guard = ws.lock()?;
+    ws.person(&id).await?;
+    app::external_calls::clear_unfulfilled(&ws.pool, &id, &call).await?;
+    Ok(Json(json!(
+        app::external_calls::outstanding(&ws.pool, &id).await?
+    )))
+}

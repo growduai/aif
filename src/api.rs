@@ -219,6 +219,11 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         .route("/api/people/{id}/work/{goal}", get(work::history))
         .route("/api/people/{id}/code", post(work::code))
         .route("/api/people/{id}/chat", post(chat::turn))
+        .route("/api/people/{id}/external-calls", get(studio::outstanding))
+        .route(
+            "/api/people/{id}/external-calls/{call}/release",
+            post(studio::release_call),
+        )
         .route("/api/people/{id}/studio", get(studio::overview))
         .route(
             "/api/people/{id}/studio/import",
