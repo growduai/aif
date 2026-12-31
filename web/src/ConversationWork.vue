@@ -8,6 +8,16 @@ type Item={id:string;seq:number|null;title:string;state:string;events:{event:str
 type Task=Item & {parent:string|null;goal:string|null;files:{name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
 type Trace={tasks:Task[];goals:Item[];calls:{seq:number;tool:string;state:string;at:string}[]}
 const data=ref<Trace>(),error=ref('')
+const feedback=ref(''),saving=ref(false)
+async function remember(task:string,revision:number){
+  if(saving.value)return
+  saving.value=true
+  try{
+    await api('people/'+props.person+'/memories',{action:'from_review',task,revision})
+    feedback.value='已加入记忆候选，请到学习和记忆确认。'
+  }catch(e){feedback.value=explain(e)}
+  finally{saving.value=false}
+}
 let active=true,loading=false,timer:number
 async function load(){
   if(loading||document.hidden)return
@@ -41,6 +51,7 @@ const name=(s:string)=>names[s]||stateLabel(s)
   <button v-if="error" @click="load">{{error}} · 重试加载工作记录</button>
   <section class="trace" v-if="data&&(data.tasks.length||data.calls.length||data.goals.length)" aria-label="本次对话的工作">
     <strong>本次对话的工作</strong>
+    <p role="status" v-if="feedback">{{feedback}}</p>
     <details v-if="data.calls.length"><summary>工具调用 · {{data.calls.length}}</summary>
       <div v-for="(c,i) in data.calls" :key="i">{{date(c.at)}} · {{name(c.tool)}} · {{name(c.state)}}</div>
     </details>
@@ -55,7 +66,9 @@ const name=(s:string)=>names[s]||stateLabel(s)
       <b>{{t.title}} · {{stateLabel(t.state)}}</b>
       <details><summary>执行与审核 · {{t.events.length}} 条记录</summary>
         <div v-for="(e,i) in t.events" :key="i">{{date(e.at)}} · {{name(e.event).replace('step:','步骤 ').replace('review:','审核 #')}} · {{name(e.state)}}</div>
-        <div v-for="r in t.reviews" :key="r.revision">第 {{r.revision}} 版 · {{name(r.status)}} {{r.note}}</div>
+        <div v-for="r in t.reviews" :key="r.revision">第 {{r.revision}} 版 · {{name(r.status)}} {{r.note}}
+          <button v-if="r.status==='returned' && r.note" :disabled="saving" @click="remember(t.id,r.revision)">将这条意见设为待确认偏好</button>
+        </div>
       </details>
       <small v-if="t.files.length">产物 · {{t.files.map(f=>f.name||f.kind).join('、')}}</small>
       <button @click="emit('go','记录',t.id)">{{t.state==='ReviewRequired'?'查看并审核':t.state==='Planned'?'查看待确认任务':'查看任务与产物'}}</button>

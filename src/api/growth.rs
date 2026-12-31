@@ -86,6 +86,7 @@ pub(super) async fn memories(State(ws): State<Shared>, Path(id): Path<String>) -
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub(super) enum Decision {
+    FromReview { task: String, revision: i64 },
     Propose { content: String, category: String },
     Accept { candidate: String },
     Reject { candidate: String },
@@ -99,6 +100,9 @@ pub(super) async fn decide(
     let _guard = ws.lock()?;
     check(&ws, &id, "aip.memory").await?;
     match d {
+        Decision::FromReview { task, revision } => {
+            app::work_thread::propose_review_memory(&ws.pool, &id, &task, revision).await?;
+        }
         Decision::Propose { content, category } => {
             if !matches!(category.as_str(), "fact" | "preference") {
                 return Err(invalid("请选择事实或偏好。"));

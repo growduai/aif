@@ -465,6 +465,11 @@ async fn task_review_flow_without_script() {
         StatusCode::NOT_FOUND,
     )
     .await;
+    assert!(
+        app::work_thread::propose_review_memory(&pool, &pid, &tid, 1)
+            .await
+            .is_err()
+    );
     let before = json_call(&app, &trace, Value::Null).await;
     assert_eq!(before["tasks"][0]["id"], tid);
     assert_eq!(pending["actions"], json!(["start", "cancel"]));
