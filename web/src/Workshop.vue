@@ -346,10 +346,15 @@ function stage(s: unknown) { return stages[s as string] || s }
     <template v-if="identity">
     <div class="inner-head">
       <div><div class="inner-title"><h2>人物素材</h2><span v-if="data" class="pill" :class="ready?'ok':'warn'">{{data.confirmed}} / {{data.total}} 项已确认</span></div>
-        <p v-if="data && pending.length">还需确认{{pending.map(k=>labels[k]).join('、')}}，确认后即可保存。</p>
-        <p v-else-if="data">制作时会自动使用已保存的人物版本。</p>
+        <p v-if="data && pending.length">还有 {{pending.length}} 项需要完善，选择下方素材继续。</p>
+        <p v-else-if="data">素材已确认。保存为人物版本后，制作时会自动使用。</p>
       </div>
-      <button class="primary" :disabled="busy||!ready" @click="saving=!saving"><Save/>保存人物版本</button>
+      <button v-if="ready" class="primary" :disabled="busy" @click="saving=!saving"><Save/>保存人物版本</button>
+    </div>
+    <div v-if="data && pending.length" class="missing-assets" aria-label="待完善的素材">
+      <button v-for="key in pending" :key="key" :disabled="busy" :aria-pressed="role===key" @click="chooseRole(key)">
+        {{labels[key]}} · {{!data.steps[key]?.candidate?'待添加':data.steps[key]?.confirmed?'重新确认':'待确认'}}
+      </button>
     </div>
     <form v-if="saving" class="row surface save-form" @submit.prevent="save">
       <input aria-label="版本说明" v-model="note" required maxlength="200" placeholder="这次调整了什么？例如，更换片头">

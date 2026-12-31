@@ -376,9 +376,19 @@ async fn home(State(ws): State<Shared>) -> Data {
         .filter(|m| m.id != "mock")
         .map(|m| json!({"id":m.id,"provider":m.provider,"model":m.model}))
         .collect();
-    let counts: Vec<(String,i64,i64,i64)> = sqlx::query_as(
-        "SELECT person_id, SUM(state='ReviewRequired'), SUM(state IN ('NeedsHuman','Failed','Paused')), SUM(state='Running') FROM tasks GROUP BY person_id"
-    ).fetch_all(&ws.pool).await.map_err(AipError::Db)?;
+    // Latest review decides which action to show. Keep the kernel state unchanged.
+    let counts: Vec<(String, i64, i64, i64, i64, i64)> = sqlx::query_as(
+        "WITH queue AS (
+           SELECT person_id,state,coalesce((SELECT status FROM reviews r WHERE r.task_id=t.task_id
+           ORDER BY revision DESC LIMIT 1),'') AS decision FROM tasks t
+         ) SELECT person_id,SUM(state='ReviewRequired' AND decision!='returned'),
+         SUM(state IN ('NeedsHuman','Failed','Paused')),SUM(state='Running'),
+         SUM(state='Planned'),SUM(state='ReviewRequired' AND decision='returned')
+         FROM queue GROUP BY person_id",
+    )
+    .fetch_all(&ws.pool)
+    .await
+    .map_err(AipError::Db)?;
     let mut sessions = app::conversation::list(&ws.pool, None).await?;
     // Compute display titles locally without mutating the conversation or making model calls.
     let snippets: Vec<(String, Option<String>)> = sqlx::query_as(
@@ -399,7 +409,7 @@ async fn home(State(ws): State<Shared>) -> Data {
     let mut people = vec![];
     for p in app::person::list(&ws.pool).await? {
         let completion = completion(&ws, &p).await?;
-        let work = counts.iter().find(|row|row.0==p.person_id).map(|(_,review,attention,running)|json!({"review":review,"attention":attention,"running":running}));
+        let work = counts.iter().find(|row|row.0==p.person_id).map(|(_,review,attention,running,planned,returned)|json!({"planned":planned,"returned":returned,"review":review,"attention":attention,"running":running}));
         people.push(json!({"work":work,"person_id":p.person_id,"display_name":p.display_name,"bio":p.bio,"gender":p.gender,"age":p.age,"birth_month":p.birth_month,"current_branch":p.current_branch,"lifecycle_state":p.lifecycle_state,"completion":completion}));
     }
     Ok(Json(

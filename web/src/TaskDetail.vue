@@ -33,16 +33,19 @@ const state = computed(() => data.value?.task.state || '')
 function can(a: string) { return !!data.value?.actions.includes(a) && !busy.value }
 async function run(fn: () => Promise<void>, done?: string) {
   if (busy.value) return
-  error.value = ''; busy.value = true; emit('busy', true)
+  error.value = ''; notice.value=''; busy.value = true; emit('busy', true)
   try { await fn(); if (done) notice.value = done; emit('changed') } catch(e) { error.value = explain(e) } finally { busy.value = false; emit('busy', false) }
 }
 function startTask(){
   if (confirm('确认执行此任务？请先核对操作和输入。外部扩展将以本机用户权限运行，仅执行可信扩展。')) apply('resume',{},'已提交执行，请核对任务状态与产物。')
 }
 async function apply(path: string, payload: object, done: string) {
-  await run(async () => { data.value = await (await request(`people/${props.person}/tasks/${props.task}/${path}`, payload)).json()
+  const review=data.value?.review
+  if(review && ['return','revise'].includes(path))payload={...payload,revision:review.revision,sha256:review.sha256}
+  await run(async () => { data.value = await api<TaskDetail>(`people/${props.person}/tasks/${props.task}/${path}`, payload)
+    if(path==='revise'||path==='return'){body.value=data.value.review?.body||'';note.value=''}
     if(path==='resume' && previews.value.length)void preview(previews.value[0].a)
-    notice.value = done; mode.value = '' })
+    notice.value = path==='resume' && data.value.task.state==='ReviewRequired'?'执行完成，请核对下方成果并决定通过或退回。':path==='accept' && data.value.task.state==='Completed'?'已通过审核，任务已完成。':done; mode.value = '' })
 }
 const interactive=computed(()=>data.value?.review?.artifact_kind==='interactive_source')
 const types = {
@@ -191,11 +194,24 @@ function accept() {
 function cancel() {
   if (confirm('取消任务？未完成的步骤不会再执行。')) apply('cancel', {}, '已取消。')
 }
-onMounted(() => run(async () => {
-  accounts.value = await api<Account[]>('accounts').catch(() => [])
-  data.value = await (await request(`people/${props.person}/tasks/${props.task}`)).json()
+const preserved=ref('')
+async function reloadTask(){
+  const latest=await api<TaskDetail>(`people/${props.person}/tasks/${props.task}`)
+  if(mode.value==='return' && note.value.trim())preserved.value=note.value
+  if(mode.value==='revise' && body.value!==data.value?.review?.body)preserved.value=body.value
+  mode.value=''
+  note.value=''
+  serial++
+  release()
+  previewBusy.value=false
+  active.value=undefined
+  data.value=latest
   body.value = data.value?.review?.body || ''
   if((!data.value?.review || interactive.value) && previews.value.length)void preview(previews.value[0].a)
+}
+onMounted(() => run(async () => {
+  accounts.value = await api<Account[]>('accounts').catch(() => [])
+  await reloadTask()
 }))
 const fileNames:Record<string,string>={interactive_source:'作品源文件',interactive_html:'互动网页',video:'讲解视频',document:'文章',pdf:'阅读文档',cover:'封面',image:'配图',audio:'配音',narration:'解说稿',storyboard:'分镜',subtitle:'字幕'}
 function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'null' ? (s.length > 120 ? s.slice(0, 120) + '…' : s) : '' }
@@ -206,7 +222,9 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
     <div class="row"><h3>{{ taskName(data?.task.title || '任务详情') }}</h3><small v-if="data">{{data.review?.status==='returned'?'已退回，等待修改':stateLabel(state)}}</small>
       <span class="spacer"></span><button v-if="data?.conversation" :disabled="busy" @click="emit('conversation',data.conversation)">回到发起对话</button><button class="plain" :disabled="busy" @click="emit('close')"><X/> 收起</button></div>
     <p v-if="!data && !error">正在读取…</p>
-    <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
+    <div role="alert" v-if="error">{{error}} <button :disabled="busy" @click="run(reloadTask,'已读取最新状态，请重新核对内容。')">重新加载任务</button></div>
+    <details v-if="preserved" open><summary>上次未提交的文字 · 仅供对照</summary><textarea readonly aria-label="上次未提交的文字" rows="4" :value="preserved"></textarea></details>
+    <p role="status" v-if="notice">{{ notice }}</p>
     <template v-if="data">
       <p v-if="data.task.stop_reason && ['Paused', 'NeedsHuman', 'Failed'].includes(state)" class="stop">停止原因：{{ data.task.stop_reason }}</p>
       <TaskBrief v-if="data.task.goal && state==='Planned'" :goal="data.task.goal" planned/>
@@ -298,14 +316,14 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
         </section>
         <h4>{{interactive?'互动作品':'口播稿'}} · 第 {{ data.review.revision }} 版 <span :class="['badge', data.review.status]">{{readable(data.review.status)}}</span></h4>
         <p v-if="data.review.note" class="stop">退回理由：{{ data.review.note }}</p>
-        <textarea v-if="mode==='revise'" v-model="body" rows="14" aria-label="修订口播稿"></textarea>
+        <textarea v-if="mode==='revise'" maxlength="200000" v-model="body" rows="14" aria-label="修订口播稿"></textarea>
         <details v-else-if="interactive"><summary>核对作品源文件 · JSON</summary><pre>{{ data.review.body }}</pre></details>
         <ContentView v-else :text="data.review.body"/>
         <p v-if="interactive && data.review.status==='returned'">已退回。请回到发起对话说明修改要求，或上传修订后的作品源文件。</p>
         <p v-if="interactive && data.review.status==='accepted'">已通过审核，可下载互动网页。通过制作流程创建的作品也可回到制作记录生成交付文件。</p>
         <p v-if="mode==='revise'" class="hint">保存后生成新一版待审稿，与当前稿相同的内容会被拒绝。</p>
       </template>
-      <div v-if="mode==='return'"><textarea v-model="note" rows="3" aria-label="退回理由" placeholder="说明哪些段落需要修改"></textarea></div>
+      <div v-if="mode==='return'"><textarea v-model="note" rows="3" maxlength="2000" aria-label="退回理由" placeholder="说明哪些段落需要修改"></textarea></div>
       <div class="row actions">
         <template v-if="mode==='return'"><button class="primary" :disabled="busy || !note.trim()" @click="apply('return', { note }, '已退回，修订后重新审核。')">确认退回</button><button :disabled="busy" @click="mode=''">取消</button></template>
         <template v-else-if="mode==='revise'"><button class="primary" :disabled="busy || !body.trim()" @click="apply('revise', { body }, '已保存为新版待审稿。')">保存修订</button><button :disabled="busy" @click="mode=''; body = data.review?.body || ''">取消</button></template>

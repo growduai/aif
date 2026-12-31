@@ -386,7 +386,25 @@ pub(super) async fn accept(
 }
 
 #[derive(Deserialize)]
+struct ReviewVersion {
+    revision: Option<i64>,
+    sha256: Option<String>,
+}
+impl ReviewVersion {
+    fn expected(&self) -> Result<Option<(i64, &str)>> {
+        match (self.revision, self.sha256.as_deref()) {
+            (Some(rev), Some(sha)) => Ok(Some((rev, sha))),
+            _ => Err(Error(
+                StatusCode::CONFLICT,
+                "缺少审核版本，请刷新页面后重试。".into(),
+            )),
+        }
+    }
+}
+#[derive(Deserialize)]
 pub(super) struct Return {
+    #[serde(flatten)]
+    version: ReviewVersion,
     note: String,
 }
 pub(super) async fn return_note(
@@ -397,14 +415,23 @@ pub(super) async fn return_note(
     let note = text(&input.note, 2000)?;
     let _guard = ws.lock()?;
     owned(&ws, &id, &tid).await?;
-    app::script_review::review(&ws.pool, &ws.root, target(&tid)?, Some(note), None)
-        .await
-        .map_err(usage_error)?;
+    app::script_review::review_checked(
+        &ws.pool,
+        &ws.root,
+        target(&tid)?,
+        Some(note),
+        None,
+        input.version.expected()?,
+    )
+    .await
+    .map_err(usage_error)?;
     Ok(Json(detail_inner(&ws, &id, &tid).await?))
 }
 
 #[derive(Deserialize)]
 pub(super) struct Revise {
+    #[serde(flatten)]
+    version: ReviewVersion,
     body: String,
 }
 pub(super) async fn revise(
@@ -438,9 +465,16 @@ pub(super) async fn revise(
             "临时文件操作失败。".into(),
         )
     })?;
-    app::script_review::review(&ws.pool, &ws.root, target(&tid)?, None, Some(&path))
-        .await
-        .map_err(usage_error)?;
+    app::script_review::review_checked(
+        &ws.pool,
+        &ws.root,
+        target(&tid)?,
+        None,
+        Some(&path),
+        input.version.expected()?,
+    )
+    .await
+    .map_err(usage_error)?;
     Ok(Json(detail_inner(&ws, &id, &tid).await?))
 }
 

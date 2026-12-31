@@ -159,6 +159,28 @@ function discardDraft(){
 }
 const profession=ref(''),audience=ref(''),mission=ref('')
 const assignment=reactive(assignmentDraft(props.home.models[0]?.id))
+const shortcuts=computed(()=>{
+  const w=props.person.work
+  return w?[{key:'待审核',n:w.review},{key:'已退回',n:w.returned},{key:'待确认',n:w.planned},{key:'需处理',n:w.attention},{key:'进行中',n:w.running}].filter(i=>i.n):[]
+})
+function openQueue(key:string){
+  Object.assign(inbox,{filter:key,query:'',limit:8})
+  navigate('记录')
+}
+function reviseInChat(task:string,title:string,note:string){
+  const text='请修改「'+title+'」（任务 '+task+'），保留原版本。修改意见如下。\n'+note
+  if(!draft.value.includes(text)){
+    const next=[draft.value,text].filter(Boolean).join('\n\n')
+    if(next.length>16000){error.value='草稿过长，请先精简内容。';return}
+    draft.value=next
+  }
+  nextTick(()=>inputBox.value?.focus())
+}
+function refreshOnReturn(){
+  if(!document.hidden && !busy.value)void props.reload().catch(e=>error.value=explain(e))
+}
+onMounted(()=>document.addEventListener('visibilitychange',refreshOnReturn))
+onBeforeUnmount(()=>document.removeEventListener('visibilitychange',refreshOnReturn))
 const inbox=reactive({filter:'全部',query:'',limit:8})
 const hasDraft=computed(()=>!!(drafts.size||learningDraft.goal||learningDraft.name||learningDraft.content||hasAssignment(assignment)||changed.value||profession.value||audience.value||mission.value))
 function beforeLeave(event:BeforeUnloadEvent){
@@ -213,6 +235,7 @@ async function refresh(reset = false) {
   const current = await api<Detail>(path)
   if (reset || persona.value === (detail.value?.persona ?? '')) {
     persona.value = current.persona ?? ''
+    if(reset)previewPersona.value=!!current.base
     editingBase.value = current.base
   }
   selected.value=''
@@ -362,7 +385,7 @@ function download() {
         <button v-if="tab!=='工作台'" class="plain" :disabled="busy" @click="navigate('工作台')">返回工作台</button>
         <strong v-if="!mobile || tab==='工作台'">{{deskTask && tab==='记录'?'任务详情':locationTitle}}</strong>
         <span class="spacer"/>
-        <button v-if="tab==='工作台'" class="plain journal" :disabled="busy" @click="navigate('记录')"><Inbox/>工作记录 <b v-if="person.work?.review">{{person.work.review}} 待审核</b></button>
+        <button v-if="tab==='工作台'" class="plain journal" :disabled="busy" @click="openQueue('全部')"><Inbox/>工作记录 <b v-if="shortcuts.length">{{shortcuts[0].n}} {{shortcuts[0].key}}</b></button>
         <button v-else-if="tab==='记录'&&deskTask" class="plain" :disabled="busy" @click="deskTask=''">工作记录</button>
       </div>
       <div class="canvas" :class="{talking:tab==='工作台'}">
@@ -390,6 +413,10 @@ function download() {
             <div v-if="!cid&&!messages.length" class="welcome"><img :src="image" alt="">
               <h1>我是 {{person.display_name}}</h1>
               <p>今天想让我完成什么？</p>
+              <div v-if="shortcuts.length" class="next-actions">
+                <button v-for="s in shortcuts" :key="s.key" :disabled="busy" @click="openQueue(s.key)">{{s.key}} · {{s.n}}</button>
+              </div>
+              <button class="plain last-session" v-if="sessions.length" :disabled="busy" @click="conversation(sessions[0].conversation_id)">继续上次对话 · {{sessions[0].title||'未命名对话'}}</button>
             </div>
             <div v-for="(msg,index) in messages" :key="index" class="message" :class="msg.role">
               <img v-if="msg.role==='assistant'" :src="image" :alt="person.display_name">
@@ -408,7 +435,7 @@ function download() {
               </div>
               <div v-else>{{ msg.content }}</div>
             </div>
-            <ConversationWork v-if="cid && tab==='工作台' && !busy" :key="cid+traceVersion" :person="id" :cid="cid" :messages="messages" @go="openThread" @loaded="scroll()"/>
+            <ConversationWork v-if="cid && tab==='工作台' && !busy" :key="cid+traceVersion" :person="id" :cid="cid" :messages="messages" @revise="reviseInChat" @go="openThread" @loaded="scroll()"/>
           </div>
           <div class="jump" v-if="!follow && messages.length">
             <button @click="scroll(true)"><ArrowDown/>回到最新</button>
@@ -448,7 +475,7 @@ function download() {
             <button v-else class="primary" :disabled="busy" @click="publish"><CircleCheck/>发布人格</button>
           </div>
         </div>
-        <p v-if="!detail.snapshot_matches" role="status">当前人格与分支快照不同。<button class="plain" @click="navigate('版本')">前往保存版本</button></p>
+        <p v-if="!detail.snapshot_matches" role="status">当前发布的人格尚未保存到人物版本。<button class="plain" @click="navigate('版本')">前往保存版本</button></p>
         <div class="split">
           <div class="surface">
             <div class="inner-controls">
@@ -457,11 +484,12 @@ function download() {
                 <button :aria-pressed="previewPersona" @click="previewPersona=true"><Eye/>预览</button>
               </div>
               <span class="spacer"></span>
-              <button class="plain" :disabled="busy" @click="fillTemplate"><NotebookPen/>填入模板</button>
+              <button v-if="!previewPersona" class="plain" :disabled="busy" @click="fillTemplate"><NotebookPen/>填入模板</button>
             </div>
             <textarea v-show="!previewPersona" ref="writing" v-model="persona" aria-label="人格设定" maxlength="32000" :disabled="busy" placeholder="我是……&#10;&#10;我为谁工作？我希望帮助他们解决什么问题？&#10;&#10;我通常如何回应？遇到不确定的信息时，我会……"></textarea>
             <article v-if="previewPersona" class="markdown persona-preview" v-html="render(persona||'还没有内容，切换到编辑开始写作。')"></article>
-            <div class="row"><small>{{changed?'草稿仅保留在当前工作台':'发布后，下一轮对话生效'}}</small><span class="spacer"></span><small>{{persona.length.toLocaleString()}} / 32,000</small></div>
+            <details v-if="changed && detail.persona" class="baseline"><summary>对照当前生效的人格</summary><article class="markdown" v-html="render(detail.persona)"></article></details>
+            <div class="row"><small>{{changed?'尚未发布，关闭页面会丢失修改':'发布后，下一轮对话生效'}}</small><span class="spacer"></span><small>{{persona.length.toLocaleString()}} / 32,000</small></div>
           </div>
           <div class="flow">
             <div class="surface flow">
@@ -476,9 +504,9 @@ function download() {
             </div>
             <div class="surface flow">
               <div class="inner-title"><HistoryIcon/><h3>人格版本</h3></div>
-              <small>{{detail.base?'当前版本 · '+detail.base.slice(-8):'首次发布后会生成版本'}}</small>
+              <small>{{detail.base?'正在使用已发布的人格':'首次发布后会生成版本'}}</small>
         <details v-if="detail.history.some(r=>r.status==='archived')">
-          <summary>历史人格与恢复</summary>
+          <summary>查看历史版本与恢复</summary>
           <button v-for="r in detail.history.filter(r=>r.status==='archived')" :key="r.revision_id" class="plain" :disabled="busy" @click="compareRevision(r.revision_id)">比较 {{ r.published_at ? date(r.published_at) : '' }} · {{ r.revision_id.slice(-8) }}</button>
           <template v-if="selected">
             <p>与 {{ selected.slice(-8) }} 比较，减号表示当前内容，加号表示恢复后的内容。</p>
@@ -495,7 +523,7 @@ function download() {
         <details class="surface extra"><summary><Archive/> 作品与其他素材 · {{detail.assets.length}}</summary><p>登记图片、音频和视频（单个最大 32 MiB）。素材独立保存，不会自动绑定为形象或声音。</p>
         <input hidden ref="upload" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.wav,.mp3,.flac,.m4a,.ogg,.mp4,.mov,.webm,.mkv" @change="addAsset">
         <button :disabled="busy" @click="upload?.click()"><Upload/> 添加素材</button>
-        <div class="list"><div v-for="a in detail.assets" :key="a.id" class="row"><small>{{ kinds[a.kind] || a.kind }}</small>{{ a.name || a.id }}<span class="spacer"></span><small>{{ date(a.date) }}</small></div></div>
+        <div class="list"><div v-for="a in detail.assets" :key="a.id" class="row"><small>{{ kinds[a.kind] || a.kind }}</small>{{ a.name || '未命名素材' }}<span class="spacer"></span><small>{{ date(a.date) }}</small></div></div>
         </details>
       </div>
       <WorkDesk @conversation="conversation" :inbox="inbox" :draft="assignment" :name="person.display_name" v-if="tab==='记录'" v-model:task="deskTask" :person="id" @go="openCard" @improve="improve" @busy="busy=$event"/>

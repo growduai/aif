@@ -9,24 +9,26 @@ import TaskView from './TaskDetail.vue'
 const props=defineProps<{person:string;name:string;draft:AssignmentDraft;inbox:{filter:string;query:string;limit:number}}>()
 const emit=defineEmits<{conversation:[id:string];go:[page:string,key?:string];busy:[boolean];improve:[page:string,id:string,title:string]}>()
 const task=defineModel<string>('task',{required:true})
-type Row=Pick<TaskDetail['task'],'task_id'|'title'|'state'> & {created_at?:string}
+type Row=Pick<TaskDetail['task'],'task_id'|'title'|'state'> & {created_at?:string;review_status?:string;conversation?:string}
 function start(page:string){
   emit('go',page,page==='目标'?'new':undefined)
 }
 
 const base='people/'+props.person
 const rows=ref<Row[]>([]),board=ref<Board>(),error=ref(''),loading=ref(false)
-const filters=['全部','待确认','待审核','需处理','进行中','已完成']
+const filters=['全部','待确认','待审核','已退回','需处理','进行中','已完成']
 const {filter,query,limit}=toRefs(props.inbox)
+function returned(row:Row){return row.state==='ReviewRequired'&&row.review_status==='returned'}
 function group(row:Row){
+  if(returned(row))return '已退回'
   return ['Failed','Paused','NeedsHuman'].includes(row.state)?'需处理':stateLabel(row.state)
 }
 const count=(key:string)=>rows.value.filter(r=>group(r)===key).length
-const priority=computed(()=>rows.value.find(r=>rank(r)===0)||rows.value.find(r=>rank(r)===1))
+const priority=computed(()=>rows.value.find(r=>rank(r)===0)||rows.value.find(r=>rank(r)===1)||rows.value.find(r=>rank(r)===2))
 const highlight=computed(()=>!query.value.trim()&&filter.value==='全部'?priority.value:undefined)
 const visible=computed(()=>rows.value.filter(r=>r!==highlight.value && (filter.value==='全部'||group(r)===filter.value)&&(r.title+' '+taskName(r.title)).toLowerCase().includes(query.value.trim().toLowerCase())).sort((a,b)=>rank(a)-rank(b)))
 const stamp=(r:Row)=>r.created_at?date(r.created_at):'#'+r.task_id.slice(-6)
-function rank(r:Row){return ({待审核:0,需处理:1,进行中:2} as Record<string,number>)[group(r)]??3}
+function rank(r:Row){return ({待审核:0,需处理:1,已退回:1,待确认:2,进行中:3} as Record<string,number>)[group(r)]??3}
 const goals=computed(()=>board.value?.jobs.filter(g=>!['completed','cancelled'].includes(g.status))||[])
 async function load(){
   if(loading.value)return
@@ -62,14 +64,14 @@ onBeforeUnmount(()=>window.clearInterval(timer))
     </button>
     <p v-if="error" role="alert">{{error}}</p>
     <div class="focus-task" v-if="highlight">
-      <div class="row"><span class="signal"/>{{rank(highlight)===0?'等待你审核':'需要你处理'}}<span class="focus-time">{{stamp(highlight)}}</span></div>
+      <div class="row"><span class="signal"/>{{group(highlight)}}<span class="focus-time">{{stamp(highlight)}}</span></div>
       <h2>{{taskName(highlight.title)||'未命名任务'}}</h2>
-      <button class="primary" @click="task=highlight.task_id">{{rank(highlight)===0?'审核成果':'查看原因'}}<ArrowRight/></button>
+      <button class="primary" @click="task=highlight.task_id">{{rank(highlight)===0?'审核成果':rank(highlight)===2?'核对方案':returned(highlight)?'查看退回意见':'查看原因'}}<ArrowRight/></button>
     </div>
     <div v-else-if="!loading && !error && !rows.length && !goals.length" class="focus-task">
       <h2>从第一件工作开始</h2>
       <p>告诉 {{name}} 你想得到什么成果，再一起确认执行计划。</p>
-      <button class="primary" @click="start('目标')">安排第一个任务<ArrowRight/></button>
+      <button class="primary" @click="emit('conversation','')">开始对话<ArrowRight/></button>
     </div>
     <div class="desk-body">
       <section>
@@ -81,11 +83,14 @@ onBeforeUnmount(()=>window.clearInterval(timer))
           <button v-for="key in filters" :key="key" :aria-pressed="filter===key" @click="filter=key;limit=8">{{key}}<b v-if="key!=='全部'&&count(key)">{{count(key)}}</b></button>
         </div>
         <div class="queue">
-          <button class="entry" v-for="r in visible.slice(0,limit)" :key="r.task_id" @click="task=r.task_id">
+          <div class="work-entry" v-for="r in visible.slice(0,limit)" :key="r.task_id">
+          <button class="entry" @click="task=r.task_id">
             <span class="glyph" :class="rank(r)===1?'rose':rank(r)===0?'orange':'blue'"><ClipboardCheck v-if="rank(r)===0"/><CircleAlert v-else-if="rank(r)===1"/><FileText v-else/></span>
             <span class="name">{{taskName(r.title)||'未命名任务'}}<small>{{stamp(r)}}</small></span>
-            <span class="status" :class="'s'+rank(r)">{{stateLabel(r.state)}}</span><ChevronRight/>
+            <span class="status" :class="'s'+rank(r)">{{returned(r)?'已退回':stateLabel(r.state)}}</span><ChevronRight/>
           </button>
+          <button v-if="r.conversation" class="plain origin-link" @click="emit('conversation',r.conversation)">回到对话</button>
+          </div>
         </div>
         <p class="empty-list" v-if="!visible.length&&!error">{{loading?'正在读取任务…':highlight?'暂无其他任务。':rows.length?'没有符合条件的任务。':'任务进度和交付成果将在这里显示。'}}</p>
         <button v-if="!visible.length && !loading && (query || filter!=='全部')" class="plain" @click="query='';filter='全部'">清除筛选</button>

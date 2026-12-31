@@ -8,15 +8,21 @@ const props = defineProps<{ person: string; reload: () => Promise<void> }>()
 const emit = defineEmits<{ busy: [value: boolean] }>()
 const rows = ref<PersonCapability[]>(), busy = ref(false), error = ref(''), openId = ref('')
 const query=ref(''), filter=ref('全部'), notice=ref('')
-const filters=['全部','已加载','未加载','外部安装']
+const filters=['全部','可使用','需要配置','未加载','外部安装']
 const icons:Record<string,typeof Blocks>={voice:AudioLines,image:Image,brand:Badge,video:Film,chat:MessageSquare,code:CodeXml,persona:UserRound,document:NotebookText,memory:Brain,learning:BookOpen,bundle:Archive,narration:Mic,production:Clapperboard}
 const icon=(c:PersonCapability)=>c.external?Puzzle:icons[c.id.slice(4)]||Blocks
 const blocked=(c:PersonCapability)=>c.external&&(!c.enabled||c.issues.length>0)
+function matchesFilter(c:PersonCapability,key:string){
+  if(key==='可使用')return c.loaded&&!blocked(c)
+  if(key==='需要配置')return blocked(c)
+  if(key==='未加载')return !c.loaded&&!blocked(c)
+  return key==='全部'||c.external
+}
 const visible=computed(()=>(rows.value||[]).filter(c=>{
   const matches=[c.id,c.title,c.description,...c.operations].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())
-  return matches && (filter.value==='全部'||(filter.value==='已加载'?c.loaded:filter.value==='未加载'?!c.loaded:c.external))
+  return matches && matchesFilter(c,filter.value)
 }))
-const count=computed(()=>rows.value?.filter(c=>c.loaded).length||0)
+const count=computed(()=>rows.value?.filter(c=>c.loaded&&!blocked(c)).length||0)
 function open(c: PersonCapability) { openId.value = openId.value === c.id ? '' : c.id }
 async function load() { rows.value = await api<PersonCapability[]>(`people/${props.person}/capabilities`) }
 onMounted(() => run(load))
@@ -38,8 +44,8 @@ function toggle(c: PersonCapability) {
   <section class="inner caps">
     <div class="inner-head">
       <div>
-        <div class="inner-title"><h2>人物能力</h2><span class="pill ok" v-if="rows">已加载 {{count}} / {{rows.length}}</span></div>
-        <p>开关只影响当前数字人。安装新的扩展，请使用「扩展管理」。</p>
+        <div class="inner-title"><h2>人物能力</h2><span class="pill ok" v-if="rows">可使用 {{count}} / {{rows.length}}</span></div>
+        <p>开关仅影响当前数字人。需要配置的扩展请在「扩展管理」中检查。</p>
       </div>
       <label class="search"><Search/><input type="search" v-model="query" aria-label="搜索能力" placeholder="搜索名称或用途"></label>
     </div>
@@ -47,7 +53,7 @@ function toggle(c: PersonCapability) {
     <p v-if="!rows&&!error">正在读取能力…</p>
     <template v-if="rows">
       <div class="inner-controls">
-        <div class="segments"><button v-for="key in filters" :key="key" :aria-pressed="filter===key" @click="filter=key">{{key}}</button></div>
+        <div class="segments cap-filters"><button v-for="key in filters" :key="key" :aria-pressed="filter===key" @click="filter=key">{{key}} {{rows.filter(c=>matchesFilter(c,key)).length}}</button></div>
         <small aria-live="polite">{{notice||'共 '+visible.length+' 项'}}</small>
       </div>
       <div class="cap-grid">
@@ -62,7 +68,7 @@ function toggle(c: PersonCapability) {
           <p>{{c.description || c.operations.join(' · ') || '暂无说明'}}</p>
           <small v-if="blocked(c)" class="issue">{{c.issues.join('；')||'请先在扩展管理中启用'}}</small>
           <div class="row">
-            <span class="pill" :class="blocked(c)?'warn':c.loaded?'ok':''">{{blocked(c)?'需要配置':c.loaded?'已加载':'未加载'}}</span>
+            <span class="pill" :class="blocked(c)?'warn':c.loaded?'ok':''">{{blocked(c)?'需要配置':c.loaded?'可使用':'未加载'}}</span>
             <span class="spacer"/>
             <button class="plain" :aria-expanded="openId===c.id" @click="open(c)">{{openId===c.id?'收起':'查看详情'}}<ChevronDown/></button>
           </div>

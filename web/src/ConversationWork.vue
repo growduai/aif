@@ -4,7 +4,7 @@ import {onMounted,onUnmounted,ref} from 'vue'
 import {api,date,explain,stateLabel,type Message} from './api'
 import {label} from './work'
 const props=defineProps<{person:string;cid:string;messages:Message[]}>()
-const emit=defineEmits<{go:[page:string,id:string];loaded:[]}>()
+const emit=defineEmits<{go:[page:string,id:string];loaded:[];revise:[id:string,title:string,note:string]}>()
 type Item={id:string;seq:number|null;title:string;state:string;events:{event:string;state:string;at:string}[]}
 type Task=Item & {parent:string|null;goal:string|null;files:{name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
 type Trace={tasks:Task[];goals:Item[];calls:{seq:number;tool:string;state:string;at:string}[]}
@@ -35,7 +35,7 @@ async function load(){
 onMounted(()=>{
   load()
   document.addEventListener('visibilitychange',load)
-  timer=window.setInterval(()=>{if(data.value?.tasks.some(t=>t.state==='Running')||data.value?.goals.length)load()},15000)
+  timer=window.setInterval(()=>{if(data.value?.tasks.some(t=>['Running','ReviewRequired','Planned','Paused','NeedsHuman'].includes(t.state))||data.value?.goals.length)load()},15000)
 })
 onUnmounted(()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',load)})
 function source(item:Item){
@@ -64,7 +64,11 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
     </article>
     <article v-for="t in data.tasks" :key="t.id">
       <small>{{parent(t)?'来自 · '+taskName(parent(t)||''):source(t)}}</small>
-      <b>{{taskName(t.title)}} · {{t.reviews.at(-1)?.status==='returned'?'已退回，等待修改':stateLabel(t.state)}}</b>
+      <b>{{taskName(t.title)}} · {{t.state==='ReviewRequired' && t.reviews.at(-1)?.status==='returned'?'已退回，等待修改':stateLabel(t.state)}}</b>
+      <div v-if="t.state==='ReviewRequired' && t.reviews.at(-1)?.status==='returned'" class="revision-note">
+        <p>退回意见 · {{t.reviews.at(-1)?.note}}</p>
+        <button @click="emit('revise',t.id,taskName(t.title),t.reviews.at(-1)?.note||'')">带入对话修改</button>
+      </div>
       <details><summary>执行与审核 · {{t.events.length}} 条记录</summary>
         <div v-for="(e,i) in t.events" :key="i">{{date(e.at)}} · {{name(e.event).replace('step:','步骤 ').replace('review:','审核 #')}} · {{name(e.state)}}</div>
         <div v-for="r in t.reviews" :key="r.revision">第 {{r.revision}} 版 · {{name(r.status)}} {{r.note}}
@@ -72,7 +76,7 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
         </div>
       </details>
       <small v-if="t.files.length">产物 · {{t.files.map(f=>f.name||f.kind).join('、')}}</small>
-      <button @click="emit('go','记录',t.id)">{{t.reviews.at(-1)?.status==='returned'?'查看退回意见':t.state==='ReviewRequired'?'查看并审核':t.state==='Planned'?'查看待确认任务':'查看任务与产物'}}</button>
+      <button @click="emit('go','记录',t.id)">{{t.state==='ReviewRequired' && t.reviews.at(-1)?.status==='returned'?'查看退回意见':t.state==='ReviewRequired'?'查看并审核':t.state==='Planned'?'查看待确认任务':'查看任务与产物'}}</button>
     </article>
   </section>
 </template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { BookOpen, Brain, GraduationCap, Upload } from 'lucide-vue-next'
-import { onMounted, ref, toRefs } from 'vue'
+import { computed, onMounted, ref, toRefs } from 'vue'
 import { api, date, explain } from './api'
 const props = defineProps<{person:string;draft:{content:string;goal:string;name:string}}>()
 const emit = defineEmits<{busy:[value:boolean]}>()
@@ -8,10 +8,12 @@ const base = 'people/' + props.person + '/'
 const sections = {documents:'知识库', memories:'长期记忆', growth:'学习记录'}
 const icons={documents:BookOpen,memories:Brain,growth:GraduationCap}
 const hints={documents:'缺少资料，补充参考文档',memories:'反复纠正，记住事实和偏好',growth:'表现不稳，练习并评测技能'}
+const memorySearch=ref('')
 const picker=ref<HTMLInputElement>()
 type Panel = keyof typeof sections
 type Entry = {content:string;category:string}
 type Memories = {pending:(Entry & {candidate_id:string; created_at:string})[];active:(Entry & {memory_id:string})[]}
+const filteredMemories=computed(()=>memories.value.active.filter(m=>(m.content+' '+(labels[m.category]||m.category)).toLowerCase().includes(memorySearch.value.toLowerCase().trim())))
 const panel = defineModel<Panel>('panel',{default:'documents'})
 const busy = ref(false), error = ref(''), notice = ref('')
 const docs = ref<{document_id:string;rel_path:string;current_revision:number}[]>([])
@@ -116,6 +118,14 @@ function decide(payload:Record<string,string>){
       </div>
     </template>
     <template v-else-if="panel==='memories'">
+      <div v-if="memories.pending.length" class="surface pending-memory">
+      <h3>待确认 · {{ memories.pending.length }}</h3>
+      <article v-for="m in memories.pending" :key="m.candidate_id">
+        <small>{{ labels[m.category]||m.category }} · {{ date(m.created_at) }}</small>{{ m.content }}
+        <div class="row"><button v-if="m.category!=='rule'" @click="decide({action:'accept',candidate:m.candidate_id})">确认记住</button><small v-else>请通过学习评估流程确认规则</small><button @click="decide({action:'reject',candidate:m.candidate_id})">退回</button></div>
+      </article>
+
+      </div>
       <div class="surface flow">
       <h3>希望下次记住什么？</h3>
       <small>提交后先进入待确认列表，确认记住后才会生效。</small>
@@ -125,16 +135,12 @@ function decide(payload:Record<string,string>){
       </form>
       </div>
       <div class="surface">
-      <h3>待确认 · {{ memories.pending.length }}</h3>
-      <article v-for="m in memories.pending" :key="m.candidate_id">
-        <small>{{ labels[m.category] }} · {{ date(m.created_at) }}</small>{{ m.content }}
-        <div class="row"><button v-if="m.category!=='rule'" @click="decide({action:'accept',candidate:m.candidate_id})">确认记住</button><small v-else>请通过学习评估流程确认规则</small><button @click="decide({action:'reject',candidate:m.candidate_id})">退回</button></div>
-      </article>
-      <small v-if="!memories.pending.length">没有待确认的记忆。</small>
-      </div>
-      <div class="surface">
-      <h3>生效中 · {{memories.active.length}} 条（最多显示 100 条）</h3>
-      <article v-for="m in memories.active" :key="m.memory_id"><small>{{ labels[m.category] }}</small>{{ m.content }}<button @click="decide({action:'expire',memory:m.memory_id})">停止使用</button></article>
+      <div class="row"><h3>已记住 · {{memories.active.length}} 条</h3><span class="spacer"/>
+      <input v-if="memories.active.length" class="memory-search" type="search" aria-label="搜索已记住的内容" v-model="memorySearch" placeholder="搜索内容或类别"></div>
+      <small v-if="memories.active.length>=100">仅搜索当前显示的 100 条记忆。</small>
+      <p v-if="!memories.active.length">确认后的事实和偏好会出现在这里。</p>
+      <p v-else-if="!filteredMemories.length">没有匹配的记忆。<button @click="memorySearch=''">清除搜索</button></p>
+      <article v-for="m in filteredMemories" :key="m.memory_id"><small>{{ labels[m.category]||m.category }}</small>{{ m.content }}<button @click="decide({action:'expire',memory:m.memory_id})">停止使用</button></article>
       </div>
     </template>
     <template v-else>

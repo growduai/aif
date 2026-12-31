@@ -364,19 +364,30 @@ pub(super) async fn productions(State(ws): State<Shared>, Path(id): Path<String>
 }
 pub(super) async fn tasks(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
     ws.person(&id).await?;
-    let times: Vec<(String, String)> =
-        sqlx::query_as("SELECT task_id, created_at FROM tasks WHERE person_id=?")
+    let times: Vec<(String, String,Option<String>,Option<String>)> =
+        sqlx::query_as("SELECT t.task_id,t.created_at,
+        (SELECT status FROM reviews r WHERE r.task_id=t.task_id ORDER BY revision DESC LIMIT 1),
+        c.conversation_id FROM tasks t LEFT JOIN conversation_work w ON w.task_id=t.task_id
+        LEFT JOIN conversations c ON c.conversation_id=w.conversation_id AND c.person_id=t.person_id AND c.status='active'
+        WHERE t.person_id=?")
             .bind(&id)
             .fetch_all(&ws.pool)
             .await
             .map_err(AipError::Db)?;
-    let times: std::collections::HashMap<_, _> = times.into_iter().collect();
+    let times: std::collections::HashMap<_, _> = times
+        .into_iter()
+        .map(|(id, at, status, cid)| (id, (at, status, cid)))
+        .collect();
     let rows: Vec<_> = task::list(&ws.pool, Some(&id))
         .await?
         .into_iter()
         .map(|t| {
             let mut row = json!(t);
-            row["created_at"] = json!(times.get(&t.task_id));
+            if let Some((at, status, cid)) = times.get(&t.task_id) {
+                row["created_at"] = json!(at);
+                row["review_status"] = json!(status);
+                row["conversation"] = json!(cid);
+            }
             row
         })
         .collect();

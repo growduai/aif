@@ -778,6 +778,23 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     assert_eq!(list[0]["script_task_id"], tid);
     let pid = list[0]["production_id"].as_str().unwrap();
 
+    let task = format!("{base}/tasks/{tid}");
+    let old = json!({"revision":1,"sha256":detail["review"]["sha256"],"note":"精简开头"});
+    json_call(&app, &format!("{task}/return"), old.clone()).await;
+    let mut revision = old.clone();
+    revision["body"] = json!("Fixture revised");
+    let detail = json_call(&app, &format!("{task}/revise"), revision).await;
+    assert_eq!(detail["review"]["revision"], 2);
+    call(
+        &app,
+        &format!("{task}/return"),
+        Some(old.to_string().into_bytes()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let current = json_call(&app, &task, Value::Null).await;
+    assert_eq!(current["review"]["status"], "pending");
+    assert_eq!(current["review"]["body"], "Fixture revised");
     // 接受口播稿后继续：没有配音候选时停在配音阶段，不自动生成
     let accepted = json_call(
         &app,
@@ -1449,11 +1466,30 @@ async fn aie_flow() {
     let cid = preview["conversation"].as_str().unwrap();
     let history = format!("{base}/conversations/{cid}/work");
     let feedback = "讲解时先给出直观例子";
-    json_call(&app, &format!("{uri}/return"), json!({"note":feedback})).await;
+    json_call(&app, &format!("{uri}/return"), json!({"note":feedback,"revision":preview["review"]["revision"],"sha256":preview["review"]["sha256"]})).await;
     let trace = json_call(&app, &history, Value::Null).await;
     let review = &trace["tasks"][0]["reviews"][0];
     assert_eq!(review["note"], feedback);
     assert_eq!(review["status"], "returned");
+    let rows = json_call(&app, &format!("{base}/tasks"), Value::Null).await;
+    let item = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["task_id"] == proposed["task_id"])
+        .unwrap();
+    assert_eq!(item["review_status"], "returned");
+    assert_eq!(item["conversation"], cid);
+    let home = json_call(&app, "/api/home", Value::Null).await;
+    assert_eq!(
+        home["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["person_id"] == person)
+            .unwrap()["work"]["returned"],
+        1
+    );
     let memories = format!("{base}/memories");
     json_call(
         &app,

@@ -140,7 +140,7 @@ async function submit() {
                   <h2>{{ p.display_name }} <ArrowUpRight/></h2>
                   <p>{{ p.bio || '还没有填写简介' }}</p>
                   <div class="card-work">
-                    <strong>{{p.work?.review?p.work.review+' 项待审核':p.work?.attention?p.work.attention+' 项需处理':p.work?.running?p.work.running+' 项进行中':'安排工作'}}</strong>
+                    <strong>{{p.work?.review?p.work.review+' 项待审核':p.work?.returned?p.work.returned+' 项已退回':p.work?.planned?p.work.planned+' 项待确认':p.work?.attention?p.work.attention+' 项需处理':p.work?.running?p.work.running+' 项进行中':'安排工作'}}</strong>
                     <small>进入工作台 <ArrowUpRight/></small>
                   </div>
                 </div>
