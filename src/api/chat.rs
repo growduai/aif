@@ -142,6 +142,14 @@ async fn owned(ws: &Workspace, id: &str, cid: &str) -> Result<Conversation> {
         .ok_or_else(missing)
 }
 
+pub(super) async fn timeline(
+    State(ws): State<Shared>,
+    Path((id, cid)): Path<(String, String)>,
+) -> Data {
+    owned(&ws, &id, &cid).await?;
+    Ok(Json(app::work_thread::timeline(&ws.pool, &id, &cid).await?))
+}
+
 pub(super) async fn messages(
     State(ws): State<Shared>,
     Path((id, cid)): Path<(String, String)>,
@@ -161,7 +169,8 @@ pub(super) async fn messages(
         .into_iter()
         .filter(|m| matches!(m.role.as_str(), "user" | "assistant"))
         .map(|m| {
-            let mut row = json!({"role":m.role,"content":m.content_text.unwrap_or_default()});
+            let mut row =
+                json!({"seq":m.seq,"role":m.role,"content":m.content_text.unwrap_or_default()});
             if let Some(names) = tools.remove(&m.seq) {
                 row["tools"] = json!(names)
             }

@@ -84,13 +84,14 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
         actions.push("cancel");
     }
     let mut speech = Value::Null;
-    if review.as_ref().is_some_and(copy_scene) {
-        match speech_plan(ws, id).await {
-            Ok(plan) => {
-                speech = plan.summary().clone();
-                actions.push("experiment");
+    if let Some(snapshot) = &review {
+        match app::narrated::preview(&ws.pool, &ws.root, id, snapshot).await {
+            Ok(Some(summary)) => {
+                speech = summary;
+                actions.push("narrate");
             }
-            Err(e) => speech = json!({"error":e.1}),
+            Ok(None) => {}
+            Err(e) => speech = json!({"error":usage_error(e).1}),
         }
     }
     let mut artifacts = vec![];
@@ -102,7 +103,7 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
         }
     }
     Ok(
-        json!({"task": info, "speech":speech, "review": review, "actions": actions, "artifacts": artifacts}),
+        json!({"conversation":app::work_thread::task_conversation(&ws.pool,id,tid).await?, "task": info, "speech":speech, "review": review, "actions": actions, "artifacts": artifacts}),
     )
     // resolvable 不单独下发：页面按 task.steps 的 status 判断哪些步骤可回填。
 }
@@ -737,96 +738,28 @@ pub(super) async fn lesson(
     Ok(Json(json!({"task_id":tid,"state":state})))
 }
 
-fn copy_scene(review: &Value) -> bool {
-    review["artifact_kind"] == "interactive_source"
-        && matches!(review["status"].as_str(), Some("pending" | "accepted"))
-        && review["body"]
-            .as_str()
-            .and_then(|s| serde_json::from_str::<Value>(s).ok())
-            .is_some_and(|v| v["model"] == "copy")
-}
-
-async fn speech_plan(ws: &Workspace, id: &str) -> Result<app::speech::SpeechPlan> {
-    app::capability::require_provider(&ws.pool, Some(id), "experiment.narrated")
-        .await
-        .map_err(|_| invalid("请在人物能力中加载互动实验讲解插件 0.2。"))?;
-    let lines = serde_json::from_str(include_str!("copy-lines.json"))
-        .map_err(|_| invalid("讲解模板损坏。"))?;
-    app::speech::prepare(&ws.pool, &ws.root, id, lines)
-        .await
-        .map_err(usage_error)
-}
-
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Experiment {
+pub(super) struct Narrate {
     sha256: String,
     plan: String,
     allow_remote: bool,
 }
 
-pub(super) async fn experiment(
+pub(super) async fn narrate(
     State(ws): State<Shared>,
     Path((id, tid)): Path<(String, String)>,
-    Json(input): Json<Experiment>,
+    Json(input): Json<Narrate>,
 ) -> Data {
-    let _shared = app::runtime_lock::shared(&ws.root)?;
-    let _lease = app::runtime_lock::reserve(&ws.root, &id)?;
     owned(&ws, &id, &tid).await?;
-    let review = app::script_review::review(&ws.pool, &ws.root, &tid, None, None)
-        .await
-        .map_err(usage_error)?;
-    let source = review["body"].as_str().ok_or_else(missing)?;
-    let hash = aip::ids::sha256_hex(source.as_bytes());
-    if !copy_scene(&review) || review["sha256"] != hash || input.sha256 != hash {
-        return Err(invalid("作品状态已变化，请刷新后重新核对。"));
-    }
-    let person = ws.person(&id).await?;
-    let head = timeline::head(&ws.pool, &id, &person.current_branch).await?;
-    let dir = tempfile::tempdir().map_err(io_error)?;
-    let profile = app::identity::stage(&ws.pool, &ws.root, &id, head.as_deref(), dir.path(), true)
-        .await
-        .map_err(usage_error)?
-        .ok_or_else(|| invalid("请先保存人物品牌素材。"))?;
-    let speech = speech_plan(&ws, &id).await?;
-    let clips = speech
-        .render(&ws.pool, &ws.root, &input.plan, input.allow_remote)
-        .await
-        .map_err(usage_error)?;
-    if head != timeline::head(&ws.pool, &id, &person.current_branch).await? {
-        return Err(invalid("人物版本已变化，请重新核对。"));
-    }
-    tokio::fs::write(dir.path().join("scene.json"), source)
-        .await
-        .map_err(io_error)?;
-    let mut paths = vec![("scene.json".to_string(), "document")];
-    for role in ["logo", "intro", "outro"] {
-        paths.push((format!("identity-{role}"), role));
-    }
-    for (i, bytes) in clips.iter().enumerate() {
-        let name = format!("voice-{i}.mp3");
-        tokio::fs::write(dir.path().join(&name), bytes)
-            .await
-            .map_err(io_error)?;
-        paths.push((name, "voice"));
-    }
-    let files: Vec<_> = paths
-        .iter()
-        .map(|(name, kind)| (format!("in/{name}"), dir.path().join(name), *kind))
-        .collect();
-    let inputs: Vec<_> = files
-        .iter()
-        .map(|(name, path, kind)| (name.clone(), path.as_path(), *kind))
-        .collect();
-    let options = json!({"source_task":tid,"source_sha256":hash,"brand":profile["brand"],"commit":head,"speech":speech.summary(),"title":"写时复制 · 人物配音样片"});
-    let (task_id, state) = app::file_task::run(
+    let (task_id, state) = app::narrated::render(
         &ws.pool,
         &ws.root,
         &id,
-        "experiment.narrated",
-        options,
-        &inputs,
-        true,
+        &tid,
+        &input.sha256,
+        &input.plan,
+        input.allow_remote,
     )
     .await
     .map_err(usage_error)?;

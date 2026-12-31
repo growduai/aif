@@ -6,7 +6,7 @@ import { label, hasAssignment, type AssignmentDraft, type Board } from './work'
 import TaskView from './TaskDetail.vue'
 
 const props=defineProps<{person:string;name:string;draft:AssignmentDraft;inbox:{filter:string;query:string;limit:number}}>()
-const emit=defineEmits<{go:[page:string,key?:string];busy:[boolean];improve:[page:string,id:string,title:string]}>()
+const emit=defineEmits<{conversation:[id:string];go:[page:string,key?:string];busy:[boolean];improve:[page:string,id:string,title:string]}>()
 const task=defineModel<string>('task',{required:true})
 type Row=Pick<TaskDetail['task'],'task_id'|'title'|'state'> & {created_at?:string}
 function start(page:string){
@@ -15,7 +15,7 @@ function start(page:string){
 
 const base='people/'+props.person
 const rows=ref<Row[]>([]),board=ref<Board>(),error=ref(''),loading=ref(false)
-const filters=['全部','待审核','需处理','进行中','已完成']
+const filters=['全部','待确认','待审核','需处理','进行中','已完成']
 const {filter,query,limit}=toRefs(props.inbox)
 function group(row:Row){
   return ['Failed','Paused','NeedsHuman'].includes(row.state)?'需处理':stateLabel(row.state)
@@ -49,7 +49,7 @@ onBeforeUnmount(()=>window.clearInterval(timer))
 <template>
 <section class="inner desk">
   <div class="surface" v-if="task">
-    <TaskView :key="task" :person="person" :task="task" @close="task='';load()" @open="task=$event" @changed="load" @busy="emit('busy',$event)" @improve="(page,id,title)=>emit('improve',page,id,title)"/>
+    <TaskView @conversation="emit('conversation',$event)" :key="task" :person="person" :task="task" @close="task='';load()" @open="task=$event" @changed="load" @busy="emit('busy',$event)" @improve="(page,id,title)=>emit('improve',page,id,title)"/>
   </div>
   <template v-else>
     <div class="inner-head mast">

@@ -69,6 +69,7 @@ pub(super) async fn history(
 
 #[derive(Deserialize)]
 pub(super) struct Command {
+    origin: Option<(String, i64)>,
     action: String,
     goal: Option<String>,
     revision: Option<i64>,
@@ -115,7 +116,8 @@ pub(super) async fn dispatch(
             .tempfile_in(dir)
             .map_err(|_| bad())?;
         std::io::Write::write_all(&mut file, source.as_bytes()).map_err(|_| bad())?;
-        let g = goal::create(pool, &id, spec, file.path()).await?;
+        let g =
+            app::work_thread::manual(c.origin, goal::create(pool, &id, spec, file.path())).await?;
         file.keep().map_err(|_| bad())?;
         return Ok(Json(json!(g)));
     }

@@ -7,6 +7,7 @@ import { api, date, explain, portrait, request, stream, type Detail, type Home, 
 import Versions from './Versions.vue'
 import { reactive } from 'vue'
 import { assignmentDraft,hasAssignment } from './work'
+import ConversationWork from './ConversationWork.vue'
 import WorkDesk from './WorkDesk.vue'
 import Work from './Work.vue'
 import Code from './Code.vue'
@@ -41,7 +42,7 @@ function planFrom(index:number){
   const question=messages.value[index-1]?.content||''
   if(hasAssignment(assignment)&&!confirm('替换当前工作草稿？'))return
   if((text.length>14000||question.length>1000)&&!confirm('内容较长，将截取目标前 1,000 字和回复前 14,000 字，可在确认前编辑。继续吗？'))return
-  Object.assign(assignment,assignmentDraft(model.value==='mock'?props.home.models[0]?.id:model.value),{objective:question.slice(0,1000),source:text.slice(0,14000)})
+  Object.assign(assignment,assignmentDraft(model.value==='mock'?props.home.models[0]?.id:model.value),{origin:[cid.value,messages.value[index].seq],objective:question.slice(0,1000),source:text.slice(0,14000)})
   openCard('目标','new')
 }
 function viewProjects(){
@@ -83,7 +84,7 @@ function navigate(name:string){
   window.scrollTo(0,0)
   tab.value=name
   clear()
-  if(name==='工作台')scroll()
+  if(name==='工作台'){scroll();void props.reload().catch(e=>error.value=explain(e))}
 }
 const initialRole=ref('')
 const reviewTask=ref('')
@@ -230,29 +231,6 @@ async function switchChat(next = '') {
   messages.value = rows; scroll(true)
 }
 onMounted(() => run(async () => { await refresh(true); await switchChat(props.startChat) }))
-const experiments = [
-  {key:'copy',name:'写时复制',match:/写时复[制製]|写时拷贝|copy[ -]on[ -]write|\bcow\b/i},
-  {key:'quadratic',name:'二次函数',match:/二次函数|抛物线|quadratic/i},
-  {key:'projectile',name:'平抛运动',match:/平抛|水平抛出|projectile/i},
-]
-const experimentReady=ref(false)
-onMounted(async()=>{
-  try {experimentReady.value=(await api<string[]>(path+'/production-pipelines')).includes('aie:interactive')}
-  catch { experimentReady.value=false }
-})
-function suggestions(text:string){
-  if(!experimentReady.value)return []
-  const matched=experiments.filter(item=>item.match.test(text))
-  return matched.length || !/互动实验|交互实验/.test(text) ? matched : experiments
-}
-const suggestedExperiments=computed(()=>suggestions(draft.value))
-function launchExperiment(topic:string){
-  run(async()=>{
-    const result=await api<{task_id:string}>(path+'/experiments/'+topic,{})
-    if(!result.task_id)throw Error('实验暂未生成，请查看制作记录。')
-    openCard('制作',result.task_id)
-  })
-}
 function send() {
   const message = draft.value.trim()
   if (!message || !modelKnown.value) return
@@ -393,9 +371,9 @@ function download() {
     </details>
     <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
     <template v-if="detail">
-      <div v-show="tab==='工作台'" class="thread" :class="{fresh:!messages.length}">
+      <div v-show="tab==='工作台'" class="thread" :class="{fresh:!cid&&!messages.length}">
           <div class="log" ref="log" role="log" @scroll.passive="onScroll">
-            <div v-if="!messages.length" class="welcome"><img :src="image" alt="">
+            <div v-if="!cid&&!messages.length" class="welcome"><img :src="image" alt="">
               <h1>我是 {{person.display_name}}</h1>
               <p>今天想让我完成什么？</p>
             </div>
@@ -405,9 +383,7 @@ function download() {
                 <div class="markdown" v-html="render(msg.content) || (busy ? '正在回复…' : '（空消息）')"></div>
                 <div class="reply-links" v-if="msg.content && !busy">
                   <button v-if="msg.tools?.some(t=>t.startsWith('code.'))" @click="viewProjects">查看项目文件</button>
-                  <button v-if="msg.tools?.includes('capability.propose')" @click="navigate('记录')">查看待确认任务</button>
                   <button v-if="msg.tools?.includes('memory.propose')" @click="learningPanel='memories';navigate('成长')">审核记忆</button>
-                  <button v-for="item in suggestions(messages[index-1]?.content||'')" :key="item.key" @click="launchExperiment(item.key)">打开{{item.name}}实验</button>
                   <button class="copy-reply" @click="copyReply(index,msg.content)"><Copy/>{{copied===index?'已复制':'复制'}}</button>
                   <details><summary>使用这条回复</summary>
                     <button @click="planFrom(index)">转为工作目标</button>
@@ -418,16 +394,13 @@ function download() {
               </div>
               <div v-else>{{ msg.content }}</div>
             </div>
+            <ConversationWork v-if="cid && tab==='工作台' && !busy" :key="cid" :person="id" :cid="cid" :messages="messages" @go="openCard" @loaded="scroll()"/>
           </div>
           <div class="jump" v-if="!follow && messages.length">
             <button @click="scroll(true)"><ArrowDown/>回到最新</button>
           </div>
           <div class="composer">
             <textarea ref="inputBox" v-model="draft" :disabled="busy" maxlength="16000" rows="2" aria-label="消息" placeholder="描述你的目标，或告诉我哪里需要改进…" @keydown="onKey"></textarea>
-            <div v-if="suggestedExperiments.length" class="experiment-options">
-              <small>本地实验模板</small>
-              <button v-for="item in suggestedExperiments" :key="item.key" type="button" :disabled="busy" @click="launchExperiment(item.key)">{{item.name}}<ChevronRight/></button>
-            </div>
             <div class="row"><Box/>
               <select aria-label="模型" v-model="model" :disabled="!!cid || busy">
                 <option value="mock">离线回声</option><option v-for="m in home.models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.model }}</option>
@@ -505,7 +478,7 @@ function download() {
         <div class="list"><div v-for="a in detail.assets" :key="a.id" class="row"><small>{{ kinds[a.kind] || a.kind }}</small>{{ a.name || a.id }}<span class="spacer"></span><small>{{ date(a.date) }}</small></div></div>
         </details>
       </div>
-      <WorkDesk :inbox="inbox" :draft="assignment" :name="person.display_name" v-if="tab==='记录'" v-model:task="deskTask" :person="id" @go="openCard" @improve="improve" @busy="busy=$event"/>
+      <WorkDesk @conversation="conversation" :inbox="inbox" :draft="assignment" :name="person.display_name" v-if="tab==='记录'" v-model:task="deskTask" :person="id" @go="openCard" @improve="improve" @busy="busy=$event"/>
       <Work :draft="assignment" v-if="tab==='目标'" :initial="goalId" @selected="goalId=$event" @improve="improve" :key="id" :person="id" :models="home.models" :reload="reload" @capabilities="navigate('能力')" @busy="busy=$event"/>
 
       <Growth :draft="learningDraft" v-if="tab==='成长'" v-model:panel="learningPanel" :key="id" :person="id" @busy="busy=$event" />

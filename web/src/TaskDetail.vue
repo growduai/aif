@@ -5,7 +5,7 @@ import { Upload, X, Download, FileText, Film, AudioLines, Image, BookOpen } from
 import { api, explain, request, stateLabel, type Account, type Artifact, type TaskDetail } from './api'
 
 const props = defineProps<{ person: string; task: string }>()
-const emit = defineEmits<{ improve:[page:string,id:string,title:string]; busy: [value: boolean]; close: []; changed: []; open: [task: string] }>()
+const emit = defineEmits<{ conversation:[id:string]; improve:[page:string,id:string,title:string]; busy: [value: boolean]; close: []; changed: []; open: [task: string] }>()
 const data = ref<TaskDetail>(), busy = ref(false), error = ref(''), notice = ref('')
 const note = ref(''), body = ref(''), mode = ref<'' | 'return' | 'revise'>('')
 const report = ref('')
@@ -37,7 +37,9 @@ function startTask(){
   if (confirm('确认执行此任务？请先核对操作和输入。外部扩展将以本机用户权限运行，仅执行可信扩展。')) apply('resume',{},'已提交执行，请核对任务状态与产物。')
 }
 async function apply(path: string, payload: object, done: string) {
-  await run(async () => { data.value = await (await request(`people/${props.person}/tasks/${props.task}/${path}`, payload)).json(); notice.value = done; mode.value = '' })
+  await run(async () => { data.value = await (await request(`people/${props.person}/tasks/${props.task}/${path}`, payload)).json()
+    if(path==='resume' && previews.value.length)void preview(previews.value[0].a)
+    notice.value = done; mode.value = '' })
 }
 const interactive=computed(()=>data.value?.review?.artifact_kind==='interactive_source')
 const types = {
@@ -167,13 +169,13 @@ async function runSubmit() {
   }, '已提交创建草稿。')
 }
 const drafting=ref(false)
-function experiment(){
+function narrate(){
   const speech=data.value?.speech
   if(!speech || speech.error || !confirm(`将这 ${speech.lines.length} 句讲解及音色参数发送给 ${speech.provider} 合成配音，可能计费。已合成的相同片段会复用。继续吗？`))return
   run(async()=>{
     drafting.value=true
     try {
-      const r=await (await request(`people/${props.person}/tasks/${props.task}/experiment`,{plan:speech.digest,allow_remote:true,sha256:data.value?.review?.sha256})).json()
+      const r=await (await request(`people/${props.person}/tasks/${props.task}/narrate`,{plan:speech.digest,allow_remote:true,sha256:data.value?.review?.sha256})).json()
       emit('open',r.task_id)
     } finally { drafting.value=false }
   })
@@ -199,7 +201,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
 <template>
   <section class="task" aria-label="任务详情">
     <div class="row"><h3>{{ data?.task.title || '任务详情' }}</h3><small v-if="data">{{ stateLabel(state) }} · {{ data.task.task_id.slice(-8) }}</small>
-      <span class="spacer"></span><button class="plain" :disabled="busy" @click="emit('close')"><X/> 收起</button></div>
+      <span class="spacer"></span><button v-if="data?.conversation" :disabled="busy" @click="emit('conversation',data.conversation)">回到发起对话</button><button class="plain" :disabled="busy" @click="emit('close')"><X/> 收起</button></div>
     <p v-if="!data && !error">正在读取…</p>
     <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
     <template v-if="data">
@@ -212,7 +214,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
               <component :is="types[item.kind][1]"/>{{types[item.kind][0]}}{{previews.filter(p=>p.kind===item.kind).length>1?' '+(previews.filter(p=>p.kind===item.kind).indexOf(item)+1):''}}
             </button>
             <span class="spacer"/>
-            <button class="plain" v-if="active && !(interactive && active.kind==='interactive_html')" :disabled="busy" @click="openArtifact(active,true)"><Download/>下载当前文件</button>
+            <button class="plain" v-if="active && !(interactive && state!=='Completed' && active.kind==='interactive_html')" :disabled="busy" @click="openArtifact(active,true)"><Download/>下载当前文件</button>
           </div>
           <p role="status" v-if="previewBusy">正在打开文件…</p>
           <p role="alert" v-else-if="previewError">{{previewError}} <button v-if="active" @click="preview(active)">重新读取</button></p>
@@ -233,7 +235,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
             <button v-else-if="a.kind==='preview'" @click="openArtifact(a,false)">打开预览</button>
             <button v-else-if="a.kind==='check_report' || a.kind==='publish_receipt'" @click="openArtifact(a, false)">{{ report ? '重新查看' : '查看' }}</button>
             <button v-if="a.kind==='publish_receipt'" @click="queryPublishStatus(a)">查询草稿状态</button>
-            <button v-else-if="!interactive || a.kind!=='interactive_html'" class="plain" @click="openArtifact(a, true)">下载</button>
+            <button v-else-if="!interactive || state==='Completed' || a.kind!=='interactive_html'" class="plain" @click="openArtifact(a, true)">下载</button>
             <button v-if="state==='Completed' && ['article_bundle','video'].includes(a.kind)" @click="startCheck(a)">分发前检查</button>
             <button v-if="state==='Completed' && a.kind==='article_bundle'" @click="startSubmit(a)">创建公众号草稿</button></li>
         </ul>
@@ -281,7 +283,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
             <details><summary>核对讲解稿 · {{data.speech.lines.length}} 句</summary>
               <ol><li v-for="(line,i) in data.speech.lines" :key="i">{{line}}</li></ol>
             </details>
-            <button class="primary" :disabled="busy" @click="experiment"><Film/>{{drafting?'正在合成配音和动画…':'使用人物音色生成样片'}}</button>
+            <button class="primary" :disabled="busy" @click="narrate"><Film/>{{drafting?'正在合成配音和动画…':'使用人物音色生成样片'}}</button>
             <small>自动使用人物标识、片头和片尾。视频单独审核。</small>
           </template>
         </section>
@@ -291,7 +293,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
         <details v-else-if="interactive"><summary>核对作品源文件 · JSON</summary><pre>{{ data.review.body }}</pre></details>
         <pre v-else>{{ data.review.body }}</pre>
         <p v-if="interactive && data.review.status==='returned'">请修改 JSON 后重新上传，生成新版预览。</p>
-        <p v-if="interactive && data.review.status==='accepted'">已通过审核。请回到制作记录，点击「生成交付文件」。</p>
+        <p v-if="interactive && data.review.status==='accepted'">已通过审核，可下载互动网页。通过制作流程创建的作品也可回到制作记录生成交付文件。</p>
         <p v-if="mode==='revise'" class="hint">保存后生成新一版待审稿，与当前稿相同的内容会被拒绝。</p>
       </template>
       <div v-if="mode==='return'"><textarea v-model="note" rows="3" aria-label="退回理由" placeholder="说明哪些段落需要修改"></textarea></div>

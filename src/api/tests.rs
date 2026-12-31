@@ -438,9 +438,13 @@ async fn task_review_flow_without_script() {
             content: None,
         },
     ];
-    let tid = aip::app::task::create(&pool, &pid, "纪要任务", "起草并交付", &steps)
-        .await
-        .unwrap();
+    let create = || aip::app::task::create(&pool, &pid, "纪要任务", "起草并交付", &steps);
+    assert!(
+        app::work_thread::manual(Some(("missing".into(), 1)), create())
+            .await
+            .is_err()
+    );
+    let tid = app::work_thread::manual(None, create()).await.unwrap();
     let other = person(&app).await;
     for action in ["resume", "cancel"] {
         call(
@@ -452,6 +456,17 @@ async fn task_review_flow_without_script() {
         .await;
     }
     let pending = json_call(&app, &format!("{base}/tasks/{tid}"), Value::Null).await;
+    let cid = pending["conversation"].as_str().unwrap();
+    let trace = format!("{base}/conversations/{cid}/work");
+    call(
+        &app,
+        &format!("{other}/conversations/{cid}/work"),
+        None,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let before = json_call(&app, &trace, Value::Null).await;
+    assert_eq!(before["tasks"][0]["id"], tid);
     assert_eq!(pending["actions"], json!(["start", "cancel"]));
     json_call(&app, &format!("{base}/tasks/{tid}/resume"), json!({})).await;
     let d = json_call(&app, &format!("{base}/tasks/{tid}"), Value::Null).await;
@@ -480,6 +495,10 @@ async fn task_review_flow_without_script() {
     let d = json_call(&app, &format!("{base}/tasks/{tid}/accept"), json!({})).await;
     assert_eq!(d["task"]["state"], "Completed");
     assert_eq!(d["actions"], json!([]));
+    let after = json_call(&app, &trace, Value::Null).await;
+    let events = after["tasks"][0]["events"].as_array().unwrap();
+    assert!(events.iter().any(|e| e["state"] == "ReviewRequired"));
+    assert_eq!(events.last().unwrap()["state"], "Completed");
     call(
         &app,
         &format!("{base}/tasks/{tid}/cancel"),
@@ -1122,6 +1141,13 @@ async fn goal_controls_check_person_revision_and_schedule() {
     let url = format!("{a}/work");
     let g=json_call(&app,&url,json!({"action":"create","source":"one two","spec":{"objective":"核对字数","targets":[{"kind":"document","operation":"text.word_count"}]}})).await;
     let id = g["id"].as_str().unwrap();
+    let home = json_call(&app, "/api/home", Value::Null).await;
+    let cid = home["sessions"][0]["conversation_id"].as_str().unwrap();
+    let trace = format!("{a}/conversations/{cid}/work");
+    let data = json_call(&app, &trace, Value::Null).await;
+    assert_eq!(data["goals"][0]["id"], id);
+    assert_eq!(data["goals"][0]["title"], "核对字数");
+    assert_eq!(data["tasks"], json!([]));
     let cmd = |action: &str, revision: i64| json!({"action":action,"revision":revision,"goal":id});
     assert_eq!(
         json_call(&app, &url, Value::Null).await["agenda"][0]["goal"],
@@ -1169,6 +1195,8 @@ async fn goal_controls_check_person_revision_and_schedule() {
         json_call(&app, &url, cmd("cancel", 4)).await["status"],
         "cancelled"
     );
+    let data = json_call(&app, &trace, Value::Null).await;
+    assert_eq!(data["goals"][0]["state"], "cancelled");
     for action in ["start", "stop"] {
         let r = json_call(&app, &url, json!({"action":action})).await;
         assert_eq!(r["running"], action == "start");
@@ -1282,21 +1310,6 @@ async fn aie_flow() {
         json_call(&app, &format!("{base}/production-pipelines"), Value::Null).await,
         json!(["aie:interactive"])
     );
-    call(
-        &app,
-        &format!("{base}/experiments/unknown"),
-        Some(vec![]),
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
-    let other = self::person(&app).await;
-    call(
-        &app,
-        &format!("{other}/experiments/copy"),
-        Some(vec![]),
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
     let upload = |file: &str, doc: &str| {
         app.clone().oneshot(Request::builder().uri(format!("{base}/tasks/production")).method("POST").header("host",HOST).header("origin",format!("http://{HOST}")).header("x-aif","1").header("content-type","multipart/form-data; boundary=b").body(Body::from(format!("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file}\"\r\n\r\n{doc}\r\n--b\r\nContent-Disposition: form-data; name=\"pipeline\"\r\n\r\naie:interactive\r\n--b--\r\n"))).unwrap())
     };
@@ -1316,9 +1329,6 @@ async fn aie_flow() {
         serde_json::from_slice(&to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(created["task_state"], "ReviewRequired", "{created}");
     let tid = created["task_id"].as_str().unwrap();
-    let existing = json_call(&app, &format!("{base}/experiments/copy"), json!({})).await;
-    assert_eq!(existing["task_id"], tid);
-    assert_eq!(existing["reused"], true);
     let task = format!("{base}/tasks/{tid}");
     let detail = json_call(&app, &task, Value::Null).await;
     assert_eq!(
@@ -1379,34 +1389,66 @@ async fn aie_flow() {
         json_call(&app, &format!("{base}/productions"), Value::Null).await[0]["status"],
         "completed"
     );
-    for name in ["quadratic", "projectile", "copy"] {
-        let route = format!("{base}/experiments/{name}");
-        let created = json_call(&app, &route, json!({})).await;
-        assert_eq!(created["reused"], false);
-        let again = json_call(&app, &route, json!({})).await;
-        assert_eq!(again["reused"], true);
-        assert_eq!(again["task_id"], created["task_id"]);
-        let detail = json_call(
-            &app,
-            &format!("{base}/tasks/{}", created["task_id"].as_str().unwrap()),
-            Value::Null,
-        )
-        .await;
-        assert_eq!(detail["review"]["status"], "pending");
-    }
+    // Protocol integration only: emulate a model proposal in an isolated workspace.
+    use aip::services::tools::{execute, ToolCtx};
+    let ctx = ToolCtx {
+        pool: &pool,
+        person_id: person,
+        ws_root: root.path(),
+    };
+    let ops = execute("capability.list", &json!({}), &ctx)
+        .await
+        .unwrap()
+        .result;
+    assert!(ops["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["operation"] == "interactive.preview" && v["input"] == "json_document"));
+    let proposal =
+        |text: &str| json!({"capability":"aie","operation":"interactive.preview","text":text});
+    assert!(execute("capability.propose", &proposal("bad"), &ctx)
+        .await
+        .is_err());
+    let doc = std::fs::read_to_string("../aie/examples/narrated.json").unwrap();
+    let proposed = execute("capability.propose", &proposal(&doc), &ctx)
+        .await
+        .unwrap()
+        .result;
+    let uri = format!("{base}/tasks/{}", proposed["task_id"].as_str().unwrap());
+    assert_eq!(
+        json_call(&app, &uri, Value::Null).await["task"]["state"],
+        "Planned"
+    );
+    let preview = json_call(&app, &format!("{uri}/resume"), json!({})).await;
+    assert_eq!(preview["task"]["state"], "ReviewRequired", "{preview}");
+    assert_eq!(preview["review"]["body"], doc);
+    assert!(preview["speech"]["error"].is_string());
+    call(
+        &app,
+        &format!("{uri}/narrate"),
+        Some(
+            json!({"sha256":preview["review"]["sha256"],"plan":"stale","allow_remote":false})
+                .to_string()
+                .into_bytes(),
+        ),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(
+        json_call(&app, &uri, Value::Null).await["review"]["status"],
+        "pending"
+    );
 }
 
 #[test]
-fn experiment_rejects_audio_and_unconfirmed_overrides() {
+fn narration_rejects_audio_and_unconfirmed_overrides() {
     let valid = json!({"sha256":"revision","plan":"digest","allow_remote":true});
-    assert!(serde_json::from_value::<tasks::Experiment>(valid.clone()).is_ok());
+    assert!(serde_json::from_value::<tasks::Narrate>(valid.clone()).is_ok());
     for name in ["audio", "file", "voice_id", "provider", "lines"] {
         let mut input = valid.clone();
         input[name] = json!("override");
-        assert!(serde_json::from_value::<tasks::Experiment>(input).is_err());
+        assert!(serde_json::from_value::<tasks::Narrate>(input).is_err());
     }
-    assert!(serde_json::from_value::<tasks::Experiment>(json!({"sha256":"old"})).is_err());
-    let lines: Vec<String> = serde_json::from_str(include_str!("copy-lines.json")).unwrap();
-    assert_eq!(lines.len(), 9);
-    assert!(lines.iter().all(|s| !s.trim().is_empty()));
+    assert!(serde_json::from_value::<tasks::Narrate>(json!({"sha256":"old"})).is_err());
 }

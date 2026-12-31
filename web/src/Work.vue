@@ -88,11 +88,12 @@ function create(){
     let id:string
     if(mode.value==='manual'){
       const items=advanced.value?JSON.parse(targets.value):[{operation:operation.value,kind:'document'}]
-      const response=await api<{id:string}>(url,{action:'create',source:source.value,spec:{objective:objective.value,targets:items,max_actions:16,max_retries:2}})
+      const response=await api<{id:string}>(url,{action:'create',origin:props.draft.origin,source:source.value,spec:{objective:objective.value,targets:items,max_actions:16,max_retries:2}})
       id=response.id
+      await props.reload()
     }else{
       if(!confirm('将目标、人格和相关记忆发送给所选模型。检索模式还会发送相关知识片段。继续吗？'))return
-      id=(await ask(props.person,model.value,mode.value+' '+objective.value+'\n'+source.value)).goal
+      id=(await ask(props.person,model.value,mode.value+' '+objective.value+'\n'+source.value,props.draft.origin?.[0]??null)).goal
       await props.reload()
     }
     if(!id)throw Error('未取得工作目标，请检查模型回复。')

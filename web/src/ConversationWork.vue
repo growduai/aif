@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import {onMounted,onUnmounted,ref} from 'vue'
+import {api,date,explain,stateLabel,type Message} from './api'
+import {label} from './work'
+const props=defineProps<{person:string;cid:string;messages:Message[]}>()
+const emit=defineEmits<{go:[page:string,id:string];loaded:[]}>()
+type Item={id:string;seq:number|null;title:string;state:string;events:{event:string;state:string;at:string}[]}
+type Task=Item & {parent:string|null;goal:string|null;files:{name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
+type Trace={tasks:Task[];goals:Item[];calls:{seq:number;tool:string;state:string;at:string}[]}
+const data=ref<Trace>(),error=ref('')
+let active=true,loading=false,timer:number
+async function load(){
+  if(loading||document.hidden)return
+  loading=true
+  try{
+    const next=await api<Trace>('people/'+props.person+'/conversations/'+props.cid+'/work')
+    if(!active)return
+    if(!data.value)emit('loaded')
+    data.value=next
+    error.value=''
+  }catch(e){error.value=explain(e)}
+  finally{loading=false}
+}
+onMounted(()=>{
+  load()
+  document.addEventListener('visibilitychange',load)
+  timer=window.setInterval(()=>{if(data.value?.tasks.some(t=>t.state==='Running')||data.value?.goals.length)load()},15000)
+})
+onUnmounted(()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',load)})
+function source(item:Item){
+  const msg=props.messages.find(m=>m.seq===item.seq)
+  return msg?(msg.role==='user'?'需求 · ':'回复 · ')+msg.content.slice(0,56):'独立工作'
+}
+function parent(t:Task){
+  return data.value?.tasks.find(row=>row.id===t.parent)?.title||data.value?.goals.find(row=>row.id===t.goal)?.title
+}
+const names:Record<string,string>={snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.list':'查询能力','capability.propose':'提出任务'}
+const name=(s:string)=>names[s]||stateLabel(s)
+</script>
+<template>
+  <button v-if="error" @click="load">{{error}} · 重试加载工作记录</button>
+  <section class="trace" v-if="data&&(data.tasks.length||data.calls.length||data.goals.length)" aria-label="本次对话的工作">
+    <strong>本次对话的工作</strong>
+    <details v-if="data.calls.length"><summary>工具调用 · {{data.calls.length}}</summary>
+      <div v-for="(c,i) in data.calls" :key="i">{{date(c.at)}} · {{name(c.tool)}} · {{name(c.state)}}</div>
+    </details>
+    <article v-for="g in data.goals" :key="g.id">
+      <small>{{source(g)}}</small>
+      <b>{{g.title}} · {{label(g.state)}}</b>
+      <details><summary>目标历程</summary><div v-for="(e,i) in g.events" :key="i">{{date(e.at)}} · {{e.event}} · {{label(e.state)}}</div></details>
+      <button @click="emit('go','目标',g.id)">查看目标</button>
+    </article>
+    <article v-for="t in data.tasks" :key="t.id">
+      <small>{{parent(t)?'来自 · '+parent(t):source(t)}}</small>
+      <b>{{t.title}} · {{stateLabel(t.state)}}</b>
+      <details><summary>执行与审核 · {{t.events.length}} 条记录</summary>
+        <div v-for="(e,i) in t.events" :key="i">{{date(e.at)}} · {{name(e.event).replace('step:','步骤 ').replace('review:','审核 #')}} · {{name(e.state)}}</div>
+        <div v-for="r in t.reviews" :key="r.revision">第 {{r.revision}} 版 · {{name(r.status)}} {{r.note}}</div>
+      </details>
+      <small v-if="t.files.length">产物 · {{t.files.map(f=>f.name||f.kind).join('、')}}</small>
+      <button @click="emit('go','记录',t.id)">{{t.state==='ReviewRequired'?'查看并审核':t.state==='Planned'?'查看待确认任务':'查看任务与产物'}}</button>
+    </article>
+  </section>
+</template>
+<style scoped>
+.trace,article{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
+.trace{margin:20px auto;width:min(100%,740px);font-size:14px}
+article{padding:16px;border:1px solid #81999650;border-radius:16px;background:#699d920a}
+summary,small{opacity:.8;line-height:1.6}
+summary{cursor:pointer}
+button{justify-self:start}
+details div{font-size:13px;padding:5px 10px;border-left:2px solid #699d9266}
+</style>

@@ -1,9 +1,9 @@
 import { stream } from './api'
 
-export async function ask(person:string, model:string, command:string) {
+export async function ask(person:string, model:string, command:string,conversation:string|null=null) {
   if(!model) throw Error('请先在工作台配置并选择对话模型。')
   let raw=''
-  await stream('people/'+person+'/chat',{conversation:null,model,message:'/work '+command},
+  await stream('people/'+person+'/chat',{conversation,model,message:'/work '+command},
     (_,reply)=>{raw=reply})
   let result
   try { result=JSON.parse(raw) } catch { throw Error('模型没有返回完整结果，请查看对话记录。') }
@@ -34,7 +34,7 @@ export const stamp=(seconds:number)=>seconds?new Date(seconds*1000).toLocaleStri
 
 export function assignmentDraft(model=''){
   return {
-    objective:'',source:'',model,mode:model?'plan':'manual',
+    origin:null as [string,number]|null,objective:'',source:'',model,mode:model?'plan':'manual',
     operation:'text.word_count',advanced:false,
     targets:'[{"operation":"text.word_count","kind":"document","json_keys":["words"]}]'
   }

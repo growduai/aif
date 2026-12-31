@@ -207,6 +207,10 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             "/api/people/{id}/assets/{ext}",
             post(files::asset).layer(upload_limit),
         )
+        .route(
+            "/api/people/{id}/conversations/{cid}/work",
+            get(chat::timeline),
+        )
         .route("/api/people/{id}/messages/{cid}", get(chat::messages))
         .route(
             "/api/people/{id}/work",
@@ -265,14 +269,7 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             "/api/people/{id}/lesson-sources",
             get(growth::lesson_sources),
         )
-        .route(
-            "/api/people/{id}/tasks/{tid}/experiment",
-            post(tasks::experiment),
-        )
-        .route(
-            "/api/people/{id}/experiments/{topic}",
-            post(production::template),
-        )
+        .route("/api/people/{id}/tasks/{tid}/narrate", post(tasks::narrate))
         .route("/api/people/{id}/tasks/lesson", post(tasks::lesson))
         .route("/api/people/{id}/tasks/check", post(tasks::check))
         .route("/api/people/{id}/tasks/status", post(tasks::publish_status))
@@ -324,7 +321,7 @@ async fn local_only(State(host): State<String>, req: Request, next: Next) -> Res
     if !(host_ok && origin_ok && marker_ok && post_ok) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let mut response = next.run(req).await;
+    let mut response = app::work_thread::manual(None, next.run(req)).await;
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
