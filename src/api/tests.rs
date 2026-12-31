@@ -1602,11 +1602,23 @@ async fn aie_flow() {
             .unwrap()["work"]["returned"],
         1
     );
+    let tid = proposed["task_id"].as_str().unwrap();
+    let rev = review["revision"].as_i64().unwrap();
+    assert!(
+        app::work_thread::propose_review_excerpt(&pool, "foreign", tid, rev, None)
+            .await
+            .is_err()
+    );
+    assert!(
+        app::work_thread::propose_review_excerpt(&pool, person, tid, rev, Some("找不到这段"))
+            .await
+            .is_err()
+    );
     let memories = format!("{base}/memories");
     json_call(
         &app,
         &memories,
-        json!({"action":"from_review","task":proposed["task_id"],"revision":review["revision"]}),
+        json!({"action":"from_review","excerpt":"逐步增加写入的不同页数","task":proposed["task_id"],"revision":review["revision"]}),
     )
     .await;
     let candidates = json_call(&app, &memories, Value::Null).await;
@@ -1616,6 +1628,11 @@ async fn aie_flow() {
     json_call(&app, &memories, decision).await;
     let active = json_call(&app, &memories, Value::Null).await;
     assert_eq!(active["active"][0]["scope"]["conversation"], cid);
+    let reference = &active["active"][0]["source_refs"][0];
+    assert_eq!(reference["anchor"]["line"], 5);
+    assert_eq!(reference["anchor"]["text"], "逐步增加写入的不同页数");
+    assert_eq!(reference["sha256"], preview["review"]["sha256"]);
+    assert_eq!(reference["task"], tid);
     for (conversation, expected) in [(Some(cid), 1), (Some("unrelated"), 0), (None, 0)] {
         assert_eq!(
             aip::services::memory::select_for_turn(&pool, person, None, conversation, feedback, 10)

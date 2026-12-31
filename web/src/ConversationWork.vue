@@ -29,11 +29,12 @@ async function inspect(t:Task){
   }catch(e){feedback.value=explain(e)}
   finally{saving.value=false}
 }
+const excerpts=ref<Record<string,string>>({})
 async function remember(task:string,revision:number){
   if(saving.value)return
   saving.value=true
   try{
-    await api('people/'+props.person+'/memories',{action:'from_review',task,revision})
+    await api('people/'+props.person+'/memories',{action:'from_review',task,revision,excerpt:excerpts.value[task+':'+revision]})
     feedback.value='已加入记忆候选，请到学习和记忆确认。'
   }catch(e){feedback.value=explain(e)}
   finally{saving.value=false}
@@ -100,7 +101,13 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
       <details><summary>执行与审核 · {{t.events.length}} 条记录</summary>
         <div v-for="(e,i) in t.events" :key="i">{{date(e.at)}} · {{name(e.event).replace('step:','步骤 ').replace('review:','审核 #')}} · {{name(e.state)}}</div>
         <div v-for="r in t.reviews" :key="r.revision">第 {{r.revision}} 版 · {{name(r.status)}} {{r.note}}
-          <button v-if="r.status==='returned' && r.note" :disabled="saving" @click="remember(t.id,r.revision)">将这条意见设为待确认偏好</button>
+          <details v-if="r.status==='returned' && r.note">
+            <summary>从这条反馈创建偏好</summary>
+            <label>对应原文（可选）
+              <textarea v-model="excerpts[t.id+':'+r.revision]" maxlength="500" rows="2" placeholder="粘贴该版本中唯一的一段原文，留空则引用整版"></textarea>
+            </label>
+            <button :disabled="saving" @click="remember(t.id,r.revision)">加入待确认偏好</button>
+          </details>
         </div>
       </details>
       <small v-if="t.files.length">产物 · {{t.files.map(f=>f.name||f.kind).join('、')}}</small>

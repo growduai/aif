@@ -78,9 +78,17 @@ pub(super) async fn upload(
 }
 pub(super) async fn memories(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
     check(&ws, &id, "aip.memory").await?;
+    let refs = memory::active_review_refs(&ws.pool, &id).await?;
+    let mut active = json!(memory::active_for_context(&ws.pool, &id, 100).await?);
+    if let Some(rows) = active.as_array_mut() {
+        for row in rows {
+            if let Some(source) = row["memory_id"].as_str().and_then(|key| refs.get(key)) {
+                row["source_refs"] = source.clone();
+            }
+        }
+    }
     Ok(Json(
-        json!({"pending":memory::list_pending(&ws.pool,&id).await?,
-    "active":memory::active_for_context(&ws.pool,&id,100).await?}),
+        json!({"pending":memory::list_pending(&ws.pool,&id).await?,"active":active}),
     ))
 }
 #[derive(Deserialize)]
@@ -88,6 +96,7 @@ pub(super) async fn memories(State(ws): State<Shared>, Path(id): Path<String>) -
 pub(super) enum Decision {
     FromReview {
         task: String,
+        excerpt: Option<String>,
         revision: i64,
     },
     Propose {
@@ -114,8 +123,19 @@ pub(super) async fn decide(
     let _guard = ws.lock()?;
     check(&ws, &id, "aip.memory").await?;
     match d {
-        Decision::FromReview { task, revision } => {
-            app::work_thread::propose_review_memory(&ws.pool, &id, &task, revision).await?;
+        Decision::FromReview {
+            task,
+            revision,
+            excerpt,
+        } => {
+            app::work_thread::propose_review_excerpt(
+                &ws.pool,
+                &id,
+                &task,
+                revision,
+                excerpt.as_deref(),
+            )
+            .await?;
         }
         Decision::Propose { content, category } => {
             if !matches!(category.as_str(), "fact" | "preference") {

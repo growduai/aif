@@ -11,7 +11,7 @@ const hints={documents:'缺少资料，补充参考文档',memories:'反复纠�
 const memorySearch=ref('')
 const picker=ref<HTMLInputElement>()
 type Panel = keyof typeof sections
-type Entry = {content:string;category:string;source_refs?:{source?:string;revision?:number}[];scope?:{conversation?:string;project?:string;one_off?:boolean}}
+type Entry = {content:string;category:string;source_refs?:{source?:string;revision?:number;conversation?:string;anchor?:{text:string;line:number}}[];scope?:{conversation?:string;project?:string;one_off?:boolean}}
 type Memories = {pending:(Entry & {candidate_id:string; created_at:string})[];active:(Entry & {memory_id:string})[]}
 const filteredMemories=computed(()=>memories.value.active.filter(m=>(m.content+' '+(labels[m.category]||m.category)).toLowerCase().includes(memorySearch.value.toLowerCase().trim())))
 const panel = defineModel<Panel>('panel',{default:'documents'})
@@ -125,6 +125,8 @@ function decide(payload:Record<string,string|boolean>){
         <div class="row"><template v-if="m.category!=='rule'">
           <template v-if="m.source_refs?.[0]?.source==='task.review'">
             <small>审核反馈 · 第 {{m.source_refs[0].revision}} 版</small>
+            <blockquote v-if="m.source_refs[0].anchor">第 {{m.source_refs[0].anchor.line}} 行起 · {{m.source_refs[0].anchor.text}}</blockquote>
+            <button v-if="m.source_refs[0].conversation" @click="emit('conversation',m.source_refs[0].conversation)">查看原对话</button>
             <button class="primary" @click="decide({action:'accept',candidate:m.candidate_id,original_conversation:true})">仅原对话使用</button>
             <button @click="decide({action:'accept',candidate:m.candidate_id})">该数字人通用</button>
           </template>
@@ -148,7 +150,12 @@ function decide(payload:Record<string,string|boolean>){
       <p v-if="!memories.active.length">确认后的事实和偏好会出现在这里。</p>
       <p v-else-if="!filteredMemories.length">没有匹配的记忆。<button @click="memorySearch=''">清除搜索</button></p>
       <article v-for="m in filteredMemories" :key="m.memory_id"><small>{{ labels[m.category]||m.category }} · {{m.scope?.conversation?'仅原对话':m.scope?.one_off?'一次性':m.scope?.project||'该数字人通用'}}</small>
-      <button v-if="m.scope?.conversation" class="plain" @click="emit('conversation',m.scope.conversation)">查看原对话</button>{{ m.content }}<button @click="decide({action:'expire',memory:m.memory_id})">停止使用</button></article>
+      <template v-if="m.source_refs?.[0]?.source==='task.review'">
+        <small>审核反馈 · 第 {{m.source_refs[0].revision}} 版</small>
+        <blockquote v-if="m.source_refs[0].anchor">第 {{m.source_refs[0].anchor.line}} 行起 · {{m.source_refs[0].anchor.text}}</blockquote>
+        <button v-if="m.source_refs[0].conversation" class="plain" @click="emit('conversation',m.source_refs[0].conversation)">查看原对话</button>
+      </template>
+      <button v-else-if="m.scope?.conversation" class="plain" @click="emit('conversation',m.scope.conversation)">查看原对话</button>{{ m.content }}<button @click="decide({action:'expire',memory:m.memory_id})">停止使用</button></article>
       </div>
     </template>
     <template v-else>
