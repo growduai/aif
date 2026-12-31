@@ -158,18 +158,40 @@ pub(super) async fn code(
     Json(input): Json<Value>,
 ) -> Data {
     ws.person(&id).await?;
-    let _shared = app::runtime_lock::shared(&ws.root)?;
+    let action = input["action"].as_str().unwrap_or("");
+    let _exclusive = (action == "install_text").then(|| ws.lock()).transpose()?;
+    let _shared = (action != "install_text")
+        .then(|| app::runtime_lock::shared(&ws.root))
+        .transpose()?;
     let _lease = app::runtime_lock::reserve(&ws.root, &id)?;
     app::capability::ensure_person_loaded(&ws.pool, &id, "aip.code").await?;
-    let action = input["action"].as_str().unwrap_or("");
     if matches!(
         action,
-        "snapshot" | "test" | "approve_source" | "withdraw_source"
+        "snapshot" | "test" | "install_text" | "approve_source" | "withdraw_source"
     ) {
         let project = input["project"]
             .as_str()
             .filter(|s| safe_id(s))
             .ok_or_else(|| invalid("项目名无效"))?;
+        #[cfg(unix)]
+        if action == "install_text" {
+            let description = text(input["description"].as_str().unwrap_or(""), 240)?;
+            let digest = input["confirm"]
+                .as_str()
+                .ok_or_else(|| invalid("请确认源码版本"))?;
+            return Ok(Json(
+                app::code::install_text(&ws.pool, &ws.root, &id, project, digest, description)
+                    .await
+                    .map_err(|e| match e {
+                        AipError::Conflict(_) => Error(
+                            StatusCode::CONFLICT,
+                            "请检查源码确认状态，升级前需先卸载旧版。".into(),
+                        ),
+                        AipError::Usage(msg) => Error(StatusCode::BAD_REQUEST, msg),
+                        e => e.into(),
+                    })?,
+            ));
+        }
         if matches!(action, "approve_source" | "withdraw_source") {
             let digest = input["confirm"]
                 .as_str()
@@ -190,6 +212,9 @@ pub(super) async fn code(
                     e => e.into(),
                 })?,
             ));
+        }
+        if action == "install_text" {
+            return Err(invalid("当前平台不支持安装文本原型"));
         }
         let confirm = if action == "test" {
             Some(

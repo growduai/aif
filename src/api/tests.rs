@@ -1700,3 +1700,63 @@ async fn task_controls_remain_available_during_person_lease() {
         );
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "requires host OS sandbox"]
+async fn install_verified_text_prototype() {
+    let (root, app) = setup().await;
+    let base = person(&app).await;
+    let pid = base.rsplit('/').next().unwrap();
+    let url = format!("{base}/code");
+    for (path,content) in [("main.py","def transform(text): return text.upper()"),("test_main.py","import unittest, main\nclass Case(unittest.TestCase):\n def test_upper(self): self.assertEqual(main.transform('ab'),'AB')")]{
+    json_call(&app,&url,json!({"action":"write","project":"demo","path":path,"content":content})).await;
+ }
+    let digest = json_call(&app, &url, json!({"action":"snapshot","project":"demo"})).await
+        ["snapshot"]
+        .clone();
+    let request = |action: &str| json!({"action":action,"project":"demo","confirm":digest,"description":"转为大写"});
+    let install = request("install_text");
+    call(
+        &app,
+        &url,
+        Some(install.to_string().into_bytes()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        json_call(&app, &url, request("test")).await["tests"]["ok"],
+        true
+    );
+    json_call(&app, &url, request("approve_source")).await;
+    let registered = json_call(&app, &url, install.clone()).await;
+    let id = registered["id"].as_str().unwrap();
+    let pool = app::open_workspace(root.path()).await.unwrap();
+    assert!(app::capability::ensure_person_loaded(&pool, pid, id)
+        .await
+        .is_err());
+    app::capability::set_enabled(&pool, id, true).await.unwrap();
+    app::capability::set_person(&pool, pid, id, true)
+        .await
+        .unwrap();
+    let cap = app::capability::installed_by_id(&mut *pool.acquire().await.unwrap(), id)
+        .await
+        .unwrap()
+        .unwrap();
+    let task = tempfile::tempdir().unwrap();
+    let response=app::capability::invoke(&cap,"text.transform",task.path(),json!({"capability":id,"protocol":1,"request_id":"test","operation":"text.transform","inputs":[],"output_dir":"out","options":{"text":"ab"}}),5,None).await.unwrap();
+    assert!(response.ok);
+    assert_eq!(
+        std::fs::read_to_string(task.path().join("out/result.txt")).unwrap(),
+        "AB"
+    );
+    call(
+        &app,
+        &url,
+        Some(install.to_string().into_bytes()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    app::capability::uninstall(&pool, id).await.unwrap();
+    assert_eq!(json_call(&app, &url, install).await["enabled"], false);
+}

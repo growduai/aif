@@ -23,7 +23,7 @@ async function list(target=''){
   const rows=await call('list')
   projects.value=rows.items.map((i:{name:string})=>i.name)
   project.value=target||projects.value[0]||''
-  path.value='';clear();snapshot.value='';report.value='';files.value=[];matches.value=[]
+  path.value='';clear();description.value='';snapshot.value='';report.value='';files.value=[];matches.value=[]
   if(!project.value)return
   const entries=await call('list',{project:project.value})
   files.value=entries.items.filter((i:{directory:boolean})=>!i.directory).map((i:{name:string})=>i.name)
@@ -59,6 +59,14 @@ function displaySnapshot(s:any){
 async function mark(){
   if(!reusable.value&&!confirm('已核对源码及测试结果，标记此版本供后续工作参考？不会安装或运行代码。'))return
   displaySnapshot(await call(reusable.value?'withdraw_source':'approve_source',{project:project.value,confirm:snapshot.value}))
+}
+const description=ref('')
+async function installText(){
+  if(!confirm(`将「${project.value}」当前已确认的源码副本安装到本工作区？安装后默认禁用。启用并调用时，代码将以本机用户权限运行。只安装你已核对并信任的代码。`))return
+  const installed=await call('install_text',{project:project.value,confirm:snapshot.value,description:description.value.trim()})
+  info.value=`已安装 ${installed.id}（${installed.version}）。请在扩展管理启用，再为数字人加载。`
+  description.value=''
+  await props.reload()
 }
 async function snap(){
   snapshot.value='';report.value=''
@@ -121,6 +129,12 @@ async function generate(){
         <pre>{{report}}</pre>
         <button v-if="passed" @click="run(mark)">{{reusable?'撤销复用标记':'确认此版本可复用'}}</button>
         <small>重新测试后需再次确认。此标记只供源码参考。</small>
+        <details v-if="reusable">
+          <summary>安装为文本转换扩展</summary>
+          <p>仅支持 Unix 上独立的 main.py 和 test_main.py。入口 transform(text) 须返回文本。请核对源码，安装不会自动启用。撤销源码标记不影响已安装副本。</p>
+          <label>能力说明<input maxlength="240" v-model="description" placeholder="说明输入、输出与适用范围"></label>
+          <button :disabled="!description.trim()" @click="run(installText)">确认安装到工作区</button>
+        </details>
         <details><summary>版本摘要</summary>{{snapshot}}</details>
       </template>
     </template>
