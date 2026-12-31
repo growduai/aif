@@ -309,6 +309,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
           <button v-if="can('revise')" @click="mode='revise'">直接修订</button>
           <button v-if="can('pause')" @click="apply('pause', {}, '已暂停。')">暂停</button>
           <button v-if="can('start')" class="primary" @click="startTask">确认并执行</button>
+          <button v-if="can('recover')" @click="startTask">检查并恢复中断任务</button>
           <button v-if="can('resume')" class="primary" @click="apply('resume', {}, '已继续执行。')">继续执行</button>
           <button v-if="can('cancel')" class="plain" @click="cancel">取消任务</button>
         </template>

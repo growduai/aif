@@ -55,7 +55,7 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
     let mut actions = vec![];
     match state {
         "Planned" => actions.push("start"),
-        "Running" => actions.push("pause"),
+        "Running" => actions.extend(["pause", "recover"]),
         "ReviewRequired" => match review_status {
             Some("pending") => actions.extend(["accept", "return"]),
             Some("returned")
@@ -679,11 +679,22 @@ pub(super) async fn resume(
 ) -> Data {
     let _guard = ws.lock()?;
     owned(&ws, &id, &tid).await?;
-    let tid = target(&tid)?;
-    app::task::run(&ws.pool, &ws.root, tid)
-        .await
-        .map_err(usage_error)?;
-    Ok(Json(detail_inner(&ws, &id, tid).await?))
+    target(&tid)?;
+    // Dropping the HTTP future detaches the runner. AIP owns step recovery and the task lease.
+    tokio::spawn(async move {
+        let _writer = _guard;
+        app::task::run(&ws.pool, &ws.root, &tid)
+            .await
+            .map_err(usage_error)?;
+        Ok(Json(detail_inner(&ws, &id, &tid).await?))
+    })
+    .await
+    .map_err(|_| {
+        Error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "任务进程异常，请重新查看状态。".into(),
+        )
+    })?
 }
 
 #[derive(Deserialize)]
