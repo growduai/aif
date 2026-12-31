@@ -186,6 +186,7 @@ pub(super) struct Input {
     model: String,
     message: String,
     check: Option<app::chat::ReviewCheck>,
+    gap_seq: Option<i64>,
 }
 
 fn event(value: Value) -> std::result::Result<Event, Infallible> {
@@ -197,6 +198,13 @@ pub(super) async fn turn(
     Path(id): Path<String>,
     Json(input): Json<Input>,
 ) -> Result<Response> {
+    if input.gap_seq.is_some()
+        && (input.conversation.is_none()
+            || input.check.is_some()
+            || input.message.trim_start().starts_with("/work "))
+    {
+        return Err(invalid("请从原会话的缺口说明单独确认原型开发"));
+    }
     if input.check.is_some()
         && (input.conversation.is_none() || input.message.trim_start().starts_with("/work "))
     {
@@ -249,9 +257,11 @@ pub(super) async fn turn(
             .send(event(json!({"conversation":c.conversation_id})))
             .await;
         let mut preview = |delta| {
-            let _ = tx.try_send(event(json!({"delta":delta})));
+            if input.gap_seq.is_none() {
+                let _ = tx.try_send(event(json!({"delta":delta})));
+            }
         };
-        let result = app::chat::chat_turn_checked(
+        let result = app::chat::scoped_turn(
             &ws.root,
             &ws.pool,
             &adapter,
@@ -260,6 +270,7 @@ pub(super) async fn turn(
             &message,
             &mut preview,
             input.check.as_ref(),
+            input.gap_seq,
         )
         .await;
         drop(guard);

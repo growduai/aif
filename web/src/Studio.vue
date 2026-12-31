@@ -279,17 +279,22 @@ function reviewCheck(task:string,title:string,revision:number,sha256:string){
   if(!confirm(`将「${title}」第 ${revision} 版待审正文、相关能力说明和对话上下文发送给 ${model.value} 自检，可能产生费用。不会执行工具或通过审核。继续吗？`))return
   send({task,revision,sha256},title)
 }
-function send(check?:{task:string;revision:number;sha256:string},title?:string) {
-  const message = check?`请对照原始需求自检「${title}」第 ${check.revision} 版（任务 ${check.task}），说明依据和无法验证的部分。`:draft.value.trim()
+function prototype(seq?:number){
+  if(seq==null||busy.value)return
+  if(!modelKnown.value||model.value==='mock'){error.value='请在已配置对话模型的会话中开发原型。';return}
+  if(confirm(`将缺口说明和对话上下文发送给 ${model.value}，可能产生费用。允许在独立项目创建 Python 原型及测试文件，并检查语法。不会运行代码或安装扩展。继续吗？`))send(undefined,undefined,seq)
+}
+function send(check?:{task:string;revision:number;sha256:string},title?:string,gap_seq?:number) {
+  const message = gap_seq!=null?`请针对第 ${gap_seq} 条消息的能力缺口开发独立原型和测试文件，仅检查语法。`:check?`请对照原始需求自检「${title}」第 ${check.revision} 版（任务 ${check.task}），说明依据和无法验证的部分。`:draft.value.trim()
   if (!message || !modelKnown.value) return
   run(async () => {
     const before = messages.value
     messages.value = [...before, {role:'user',content:message}, {role:'assistant',content:''}]
     if(!cid.value)newModel.value=model.value
-    if(!check)draft.value = ''
+    if(!check&&gap_seq==null)draft.value = ''
     scroll(true)
     try {
-      await stream(`${path}/chat`, { conversation:cid.value || null, model:model.value, message, check }, (conversation, reply) => {
+      await stream(`${path}/chat`, { conversation:cid.value || null, model:model.value, message, check, gap_seq }, (conversation, reply) => {
         if(conversation)cid.value = conversation
         messages.value[messages.value.length - 1].content = reply
         scroll()
@@ -303,7 +308,7 @@ function send(check?:{task:string;revision:number;sha256:string},title?:string) 
       }
     } catch(e) {
       messages.value = before
-      if(!check)draft.value = message
+      if(!check&&gap_seq==null)draft.value = message
       if (cid.value) messages.value = await api<Message[]>(`${path}/messages/${cid.value}`)
       throw e
     } finally { await props.reload() }
@@ -438,6 +443,7 @@ function download() {
                   <button v-if="msg.tools?.some(t=>t.startsWith('code.'))" @click="viewProjects">查看项目文件</button>
                   <button v-if="msg.tools?.includes('memory.propose')" @click="learningPanel='memories';navigate('成长')">审核记忆</button>
                   <template v-if="msg.tools?.includes('capability.gap')">
+                    <button @click="prototype(msg.seq)">授权开发原型</button>
                     <button @click="discussGap(msg.content)">讨论可选方案</button>
                     <button @click="navigate('能力')">查看已有能力</button>
                   </template>
