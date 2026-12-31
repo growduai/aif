@@ -280,7 +280,10 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
           <p v-if="data.speech.error" role="alert">{{data.speech.error}}</p>
           <template v-else>
             <p>{{ data.speech.provider }} · {{ data.speech.model }} · {{ data.speech.voice_id }}</p>
-            <details><summary>核对讲解稿 · {{data.speech.lines.length}} 句</summary>
+            <details v-if="data.speech.assets"><summary>{{data.speech.brand}} · 核对人物素材版本</summary>
+              <div v-for="(hash,role) in data.speech.assets" :key="role">{{ ({logo:'标志',intro:'片头',outro:'片尾',portrait:'形象'} as Record<string,string>)[role]||role }} · {{hash.slice(0,12)}}</div>
+            </details>
+            <details><summary>核对讲解稿 · {{data.speech.lines.length}} 句 · {{data.speech.characters}} 字符</summary>
               <ol><li v-for="(line,i) in data.speech.lines" :key="i">{{line}}</li></ol>
             </details>
             <button class="primary" :disabled="busy" @click="narrate"><Film/>{{drafting?'正在合成配音和动画…':'使用人物音色生成样片'}}</button>
