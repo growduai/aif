@@ -44,17 +44,17 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
         return Err(missing());
     }
     let state = info.state.as_str();
-    let review = if matches!(state, "ReviewRequired" | "Completed") {
-        app::script_review::review(&ws.pool, &ws.root, tid, None, None)
-            .await
-            .ok()
+    let (review, verified) = if matches!(state, "ReviewRequired" | "Completed") {
+        match app::script_review::for_display(&ws.pool, &ws.root, tid).await {
+            Ok(snapshot) => (
+                snapshot,
+                Some(app::task::check_delivery(&ws.pool, id, tid).await.is_ok()),
+            ),
+            Err(_) => (None, Some(false)),
+        }
     } else {
-        None
+        (None, None)
     };
-    let mut verified = None;
-    if matches!(state, "Completed" | "ReviewRequired") {
-        verified = Some(app::task::check_delivery(&ws.pool, id, tid).await.is_ok());
-    }
     let mut speech = Value::Null;
     if let Some(snapshot) = review.as_ref().filter(|_| verified == Some(true)) {
         match app::narrated::preview(&ws.pool, &ws.root, id, snapshot).await {
@@ -327,6 +327,7 @@ pub(super) async fn cancel(
 
 #[derive(Deserialize)]
 pub(super) struct Accept {
+    revision: Option<i64>,
     #[serde(default)]
     sha256: Option<String>,
 }
@@ -342,16 +343,20 @@ pub(super) async fn accept(
         return Err(invalid("审阅版本无效"));
     }
     owned(&ws, &id, tid).await?;
-    let has_script = app::script_review::review(&ws.pool, &ws.root, tid, None, None)
+    let has_script = app::script_review::for_display(&ws.pool, &ws.root, tid)
         .await
-        .is_ok();
+        .map_err(usage_error)?
+        .is_some();
+    if has_script && input.revision.is_none() {
+        return Err(invalid("请刷新页面并核对审核版本。"));
+    }
     let sha = match (has_script, input.sha256.as_deref()) {
         (true, Some(s)) if s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()) => Some(s),
         (true, _) => return Err(invalid("审阅版本无效，请刷新后重试。")),
         (false, None) => None,
         (false, Some(_)) => return Err(invalid("这个任务没有口播稿，请直接接受。")),
     };
-    app::task::accept_checked(&ws.pool, tid, sha)
+    app::task::accept_revision(&ws.pool, tid, sha, input.revision)
         .await
         .map_err(usage_error)?;
     Ok(Json(detail_inner(&ws, &id, tid).await?))

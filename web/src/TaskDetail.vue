@@ -60,7 +60,7 @@ function startTask(){
 }
 async function apply(path: string, payload: object, done: string) {
   const review=data.value?.review
-  if(review && ['return','revise'].includes(path))payload={...payload,revision:review.revision,sha256:review.sha256}
+  if(review && ['accept','return','revise'].includes(path))payload={...payload,revision:review.revision,sha256:review.sha256}
   await run(async () => { data.value = await api<TaskDetail>(`people/${props.person}/tasks/${props.task}/${path}${path==='resume'?'?background=true':''}`, payload)
     if(path==='revise'||path==='return'){body.value=data.value.review?.body||'';note.value=''}
     if(path==='resume' && previews.value.length)void preview(previews.value[0].a)

@@ -795,11 +795,47 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     let current = json_call(&app, &task, Value::Null).await;
     assert_eq!(current["review"]["status"], "pending");
     assert_eq!(current["review"]["body"], "Fixture revised");
+    // Even an identical content digest cannot authorize a different revision.
+    let stale = json!({"revision":1,"sha256":detail["review"]["sha256"]});
+    call(
+        &app,
+        &format!("{task}/accept"),
+        Some(stale.to_string().into_bytes()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let unchanged = json_call(&app, &task, Value::Null).await;
+    assert_eq!(unchanged["task"]["state"], "ReviewRequired");
+    assert_eq!(unchanged["review"]["status"], "pending");
+    // Simulate an unreadable revision in the isolated workspace.
+    sqlx::query("UPDATE reviews SET body='broken' WHERE task_id=? AND revision=2")
+        .bind(tid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let broken = json_call(&app, &task, Value::Null).await;
+    assert_eq!(broken["verified"], false);
+    assert!(!broken["actions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("accept")));
+    call(
+        &app,
+        &format!("{task}/accept"),
+        Some(b"{}".to_vec()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    sqlx::query("UPDATE reviews SET body='Fixture revised' WHERE task_id=? AND revision=2")
+        .bind(tid)
+        .execute(&pool)
+        .await
+        .unwrap();
     // 接受口播稿后继续：没有配音候选时停在配音阶段，不自动生成
     let accepted = json_call(
         &app,
         &format!("{base}/tasks/{tid}/accept"),
-        json!({"sha256": detail["review"]["sha256"]}),
+        json!({"revision":detail["review"]["revision"],"sha256": detail["review"]["sha256"]}),
     )
     .await;
     assert_eq!(accepted["task"]["state"], "Completed", "{accepted}");
@@ -1396,7 +1432,7 @@ async fn aie_flow() {
     json_call(
         &app,
         &format!("{task}/accept"),
-        json!({"sha256":detail["review"]["sha256"]}),
+        json!({"revision":detail["review"]["revision"],"sha256":detail["review"]["sha256"]}),
     )
     .await;
     assert_eq!(
