@@ -1,30 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { Plus, ChevronRight, ArrowRight, RefreshCw, ClipboardCheck, FileText, Target, Clapperboard, Search, CircleAlert, X, SquareCode, MessageCircle } from 'lucide-vue-next'
+import { computed, onMounted, onBeforeUnmount, ref, watch, toRefs } from 'vue'
+import { Plus, ChevronRight, ArrowRight, RefreshCw, ClipboardCheck, FileText, Target, Clapperboard, Search, CircleAlert } from 'lucide-vue-next'
 import { api, date, explain, stateLabel, type TaskDetail } from './api'
-import { label, type Board } from './work'
+import { label, hasAssignment, type AssignmentDraft, type Board } from './work'
 import TaskView from './TaskDetail.vue'
 
-const props=defineProps<{person:string;name:string}>()
+const props=defineProps<{person:string;name:string;draft:AssignmentDraft;inbox:{filter:string;query:string;limit:number}}>()
 const emit=defineEmits<{go:[page:string,key?:string];busy:[boolean];improve:[page:string,id:string,title:string]}>()
 const task=defineModel<string>('task',{required:true})
 type Row=Pick<TaskDetail['task'],'task_id'|'title'|'state'> & {created_at?:string}
-const chooser=ref<HTMLDialogElement>()
-const paths=[
- ['目标','安排任务','描述目标，确认计划后执行',Target],
- ['制作','制作图文和视频','用文档和已保存的素材创作',Clapperboard],
- ['编程','编程','在项目里编写、检查和运行代码',SquareCode],
- ['对话','先聊一聊','与数字人一起梳理想法',MessageCircle]
-] as const
 function start(page:string){
-  chooser.value?.close()
   emit('go',page,page==='目标'?'new':undefined)
 }
 
 const base='people/'+props.person
 const rows=ref<Row[]>([]),board=ref<Board>(),error=ref(''),loading=ref(false)
 const filters=['全部','待审核','需处理','进行中','已完成']
-const filter=ref('全部'), query=ref(''),limit=ref(8)
+const {filter,query,limit}=toRefs(props.inbox)
 function group(row:Row){
   return ['Failed','Paused','NeedsHuman'].includes(row.state)?'需处理':stateLabel(row.state)
 }
@@ -61,15 +53,12 @@ onBeforeUnmount(()=>window.clearInterval(timer))
   </div>
   <template v-else>
     <div class="inner-head mast">
-      <h1>{{name}} 的工作台</h1>
-      <button class="primary" @click="chooser?.showModal()"><Plus/>新建工作</button>
+      <h1>工作记录</h1>
+      <button @click="start('制作')"><Clapperboard/>图文与视频</button>
     </div>
-    <dialog ref="chooser" aria-labelledby="choose-work">
-      <div class="row"><h2 id="choose-work">想让 {{name}} 做什么？</h2><span class="spacer"/><button class="plain" aria-label="关闭" @click="chooser?.close()"><X/></button></div>
-      <button class="entry" v-for="[key,title,desc,icon] in paths" :key="key" @click="start(key)">
-        <span class="glyph"><component :is="icon"/></span><span class="name">{{title}}<small>{{desc}}</small></span><ChevronRight/>
-      </button>
-    </dialog>
+    <button v-if="hasAssignment(draft)" class="draft-link" @click="start('目标')">
+      <FileText/><span>{{draft.objective||'未命名工作'}}</span>继续填写<ArrowRight/>
+    </button>
     <p v-if="error" role="alert">{{error}}</p>
     <div class="focus-task" v-if="highlight">
       <div class="row"><span class="signal"/>{{rank(highlight)===0?'等待你审核':'需要你处理'}}<span class="focus-time">{{stamp(highlight)}}</span></div>
@@ -97,7 +86,8 @@ onBeforeUnmount(()=>window.clearInterval(timer))
             <span class="status" :class="'s'+rank(r)">{{stateLabel(r.state)}}</span><ChevronRight/>
           </button>
         </div>
-        <p class="empty-list" v-if="!visible.length&&!error">{{loading?'正在读取任务…':highlight?'其余任务已清空。':rows.length?'没有符合条件的任务。':'任务进度和交付成果将在这里显示。'}}</p>
+        <p class="empty-list" v-if="!visible.length&&!error">{{loading?'正在读取任务…':highlight?'暂无其他任务。':rows.length?'没有符合条件的任务。':'任务进度和交付成果将在这里显示。'}}</p>
+        <button v-if="!visible.length && !loading && (query || filter!=='全部')" class="plain" @click="query='';filter='全部'">清除筛选</button>
         <button class="plain" v-if="visible.length>limit" @click="limit+=8">显示更多任务</button>
       </section>
       <section class="objectives">
@@ -118,6 +108,8 @@ onBeforeUnmount(()=>window.clearInterval(timer))
 </section>
 </template>
 <style scoped>
+.draft-link{width:100%;margin:0 0 18px;padding:12px 16px;background:#f6f9f8;color:var(--green)}
+.draft-link span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left;color:#38564e}
 .mast h1{font-size:27px;letter-spacing:-.03em}
 .focus-task{padding:26px 32px;border-radius:18px;background:linear-gradient(90deg,#e1f2ec 10%,#e1f2ec 44%,transparent 90%),url(../art/hills.svg) right center/70% 100% no-repeat,#e1f2ec;color:#163f35;margin-bottom:34px}
 .focus-task .row{font-size:13px;font-weight:600;color:#19634e}

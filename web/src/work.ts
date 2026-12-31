@@ -31,3 +31,15 @@ export const label=(s:string)=>({
   unassigned:'未安排',expired:'已逾期',due_soon:'即将到期',parent_cancelled:'前置已取消',needs_review:'需复核'
 } as Record<string,string>)[s]||s
 export const stamp=(seconds:number)=>seconds?new Date(seconds*1000).toLocaleString('zh-CN'):'暂无'
+
+export function assignmentDraft(model=''){
+  return {
+    objective:'',source:'',model,mode:model?'plan':'manual',
+    operation:'text.word_count',advanced:false,
+    targets:'[{"operation":"text.word_count","kind":"document","json_keys":["words"]}]'
+  }
+}
+export type AssignmentDraft=ReturnType<typeof assignmentDraft>
+export function hasAssignment(draft:AssignmentDraft){
+  return !!(draft.objective.trim() || draft.source.trim() || draft.targets!==assignmentDraft().targets)
+}

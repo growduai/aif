@@ -56,7 +56,7 @@ export interface Studio {
   confirmed: number; total: number; saved: unknown
   providers: { id: string; provider: string; models: Record<string, string>; references?: Record<string, string[]>; external?: boolean; issues?: string[] }[]
 }
-export interface Message { role: 'user' | 'assistant'; content: string }
+export interface Message { tools?:string[]; role: 'user' | 'assistant'; content: string }
 
 export async function request(path: string, body?: object): Promise<Response> {
   const binary = body instanceof File || body instanceof FormData

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ChevronRight, Check, UserRound, AudioLines, Image, Badge, Film, Blocks, ClipboardCheck, BookOpen, Clapperboard, SquareCode } from 'lucide-vue-next'
+import { ChevronRight, Check, UserRound, AudioLines, Image, Badge, Film, Blocks, ClipboardCheck, BookOpen, Clapperboard } from 'lucide-vue-next'
 import { api, type Detail, type Person, type PersonCapability, type Studio } from './api'
 
 const props = defineProps<{ person: Person; detail: Detail; reload: () => Promise<void> }>()
@@ -55,7 +55,7 @@ onMounted(async () => {
     <div class="guidance row" v-if="!error">
       <template v-if="reviews.length">
         <div><strong>有 {{reviews.length}} 项工作等你审核</strong><p>最新 · {{reviews[0].title}}</p></div>
-        <button class="primary" @click="emit('go','制作',reviews[0].task_id)">审核最新成果 <ChevronRight/></button>
+        <button class="primary" @click="emit('go','记录',reviews[0].task_id)">审核最新成果 <ChevronRight/></button>
       </template>
       <template v-else-if="next">
         <div><strong>下一步 · 完善{{next.title}}</strong><p>{{next.sub}}</p></div>
@@ -80,10 +80,10 @@ onMounted(async () => {
       <div class="stack">
         <section v-if="reviews.length>1 || reviewError" class="surface inbox">
           <div class="row"><ClipboardCheck/><h2>其他待审核</h2><span class="spacer"/>
-            <button class="plain" @click="emit('go','制作')">全部任务 <ChevronRight/></button></div>
+            <button class="plain" @click="emit('go','记录')">全部任务 <ChevronRight/></button></div>
           <p v-if="reviewError">待审核任务读取失败。</p>
           <p v-else-if="!reviews.length">暂无待审核任务</p>
-          <button class="item" v-for="t in reviews.slice(1,4)" :key="t.task_id" @click="emit('go','制作',t.task_id)">
+          <button class="item" v-for="t in reviews.slice(1,4)" :key="t.task_id" @click="emit('go','记录',t.task_id)">
             <span class="copy"><strong>{{t.title}}</strong><small>任务 #{{t.task_id.slice(-8)}}</small></span>
             <span class="link">查看</span><ChevronRight/>
           </button>
@@ -92,7 +92,6 @@ onMounted(async () => {
           <h2>常用操作</h2>
           <button @click="emit('go','成长')"><BookOpen/>学习和记忆<ChevronRight/></button>
           <button @click="emit('go','制作')"><Clapperboard/>图文和视频制作<ChevronRight/></button>
-          <button @click="emit('go','编程')"><SquareCode/>编程工作区<ChevronRight/></button>
         </section>
       </div>
     </div>

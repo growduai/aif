@@ -68,7 +68,7 @@ async function generate(){
 </script>
 <template>
 <section class="pane code">
-  <div class="row wrap"><h2>编程工作区</h2><span class="spacer"></span><button :disabled="busy" @click="run(()=>list(project))">刷新</button></div>
+  <div class="row wrap"><h2>项目文件</h2><span class="spacer"></span><button :disabled="busy" @click="run(()=>list(project))">刷新</button></div>
   <p v-if="busy" role="status">正在处理…</p>
   <p v-if="error" role="alert">{{error}}</p><p v-if="info" role="status">{{info}}</p>
   <fieldset :disabled="busy">

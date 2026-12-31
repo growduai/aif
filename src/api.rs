@@ -337,6 +337,23 @@ async fn static_file(uri: Uri) -> Response {
     }
 }
 
+fn conversation_title(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = if let Some(cmd) = line.strip_prefix("/work ") {
+        let (action, rest) = cmd.split_once(' ').unwrap_or((cmd, ""));
+        match action {
+            "review" => "引用复核",
+            "reflect" => "工作复盘",
+            "plan" | "research" => rest,
+            "project" | "repair" | "revise" | "code" => "项目协作",
+            _ => "工作记录",
+        }
+    } else {
+        &line
+    };
+    title.chars().take(48).collect()
+}
+
 async fn home(State(ws): State<Shared>) -> Data {
     let models: Vec<_> = app::model::list(&ws.pool)
         .await?
@@ -347,6 +364,23 @@ async fn home(State(ws): State<Shared>) -> Data {
     let counts: Vec<(String,i64,i64,i64)> = sqlx::query_as(
         "SELECT person_id, SUM(state='ReviewRequired'), SUM(state IN ('NeedsHuman','Failed','Paused')), SUM(state='Running') FROM tasks GROUP BY person_id"
     ).fetch_all(&ws.pool).await.map_err(AipError::Db)?;
+    let mut sessions = app::conversation::list(&ws.pool, None).await?;
+    // Compute display titles locally without mutating the conversation or making model calls.
+    let snippets: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT c.conversation_id, (SELECT substr(m.content_text,1,96) FROM messages m
+          WHERE m.conversation_id=c.conversation_id AND m.role='user'
+          ORDER BY m.seq LIMIT 1) FROM conversations c
+          WHERE c.status='active' AND trim(c.title) IN ('','未命名对话')",
+    )
+    .fetch_all(&ws.pool)
+    .await
+    .map_err(AipError::Db)?;
+    let snippets: std::collections::HashMap<_, _> = snippets.into_iter().collect();
+    for session in &mut sessions {
+        if let Some(Some(text)) = snippets.get(&session.conversation_id) {
+            session.title = conversation_title(text);
+        }
+    }
     let mut people = vec![];
     for p in app::person::list(&ws.pool).await? {
         let completion = completion(&ws, &p).await?;
@@ -355,7 +389,7 @@ async fn home(State(ws): State<Shared>) -> Data {
     }
     Ok(Json(
         json!({"workspace":ws.root.file_name().unwrap_or_default().to_string_lossy(), "people":people,
-        "models":models, "sessions":app::conversation::list(&ws.pool,None).await?}),
+        "models":models, "sessions":sessions}),
     ))
 }
 

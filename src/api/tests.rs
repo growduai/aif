@@ -121,6 +121,14 @@ async fn stream_resume_same_name_isolation_and_restart() {
     let rows = json_call(&reopened, &format!("{a}/messages/{cid}"), Value::Null).await;
     assert_eq!(rows.as_array().unwrap().len(), 4);
     assert_eq!(rows[3]["content"], "[mock] echo: 继续");
+    let home = json_call(&reopened, "/api/home", Value::Null).await;
+    let item = home["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["conversation_id"] == cid)
+        .unwrap();
+    assert_eq!(item["title"], "第一行 第二行");
 }
 
 #[tokio::test]
@@ -1246,4 +1254,11 @@ async fn global_chat_profile_supplies_media_without_copying_credentials() {
             .unwrap_or_default()
             .contains("fixture-secret")
     );
+}
+
+#[test]
+fn conversation_titles_hide_work_payloads() {
+    assert_eq!(conversation_title("/work review {payload}"), "引用复核");
+    assert_eq!(conversation_title("/work plan 整理  资料"), "整理 资料");
+    assert_eq!(conversation_title(&"资料".repeat(50)).chars().count(), 48);
 }

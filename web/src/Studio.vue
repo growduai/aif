@@ -2,14 +2,16 @@
 import { PenLine, Eye, NotebookPen, RotateCcw, CircleCheck, History as HistoryIcon, Archive, UserRoundPen } from 'lucide-vue-next'
 import PersonDetails from './PersonDetails.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, watch, ref } from 'vue'
-import { ArrowUp, Sprout, BookUser, Box, Clapperboard, Download, GitBranch, History, Images, MessageCircle, Plus, Upload, Blocks, Layers } from 'lucide-vue-next'
+import { ArrowDown, Search, Copy, ArrowUp, Sprout, BookUser, Box, Download, GitBranch, History, Images, Plus, Upload, Blocks, Layers } from 'lucide-vue-next'
 import { api, date, explain, portrait, request, stream, type Detail, type Home, type Message, type Person } from './api'
 import Versions from './Versions.vue'
+import { reactive } from 'vue'
+import { assignmentDraft,hasAssignment } from './work'
 import WorkDesk from './WorkDesk.vue'
 import Work from './Work.vue'
 import Code from './Code.vue'
 import mark from '../art/mark.svg'
-import { Inbox, ChevronsUpDown, ChevronRight, Puzzle, SlidersHorizontal, Menu, X, Target, SquareCode } from 'lucide-vue-next'
+import { Inbox, ChevronsUpDown, ChevronRight, Puzzle, SlidersHorizontal, Menu, X, Settings2 } from 'lucide-vue-next'
 import Growth from './Growth.vue'
 import Workshop from './Workshop.vue'
 import PersonCapabilities from './PersonCapabilities.vue'
@@ -19,13 +21,42 @@ import { render } from './render'
 const props = defineProps<{ setupPerson?:boolean; mediaUpdate?:{id:string}; startChat?:string; home: Home; person: Person; reload: () => Promise<void> }>()
 const emit = defineEmits<{ library:[];extensions:[]; busy: [value: boolean]; media: []; models: [] }>()
 const id = props.person.person_id, path = `people/${id}`
-const mainLinks=[
-  ['工作台','工作台',Inbox],['目标','工作目标',Target],['对话','对话',MessageCircle],
-  ['制作','图文与视频',Clapperboard],['编程','编程',SquareCode]
-] as const
+const names:Record<string,string>={'工作台':'工作台','记录':'工作记录','目标':'工作目标','制作':'图文与视频','成长':'学习和记忆'}
+const inputBox=ref<HTMLTextAreaElement>()
+const projects=ref<HTMLDialogElement>()
+const showFiles=ref(false)
+const optionsPanel=ref<HTMLDetailsElement>()
+const learningDraft=reactive({goal:'',name:'',content:''})
+function learnFrom(text:string,asSkill:boolean){
+  const key=asSkill?'goal':'content'
+  if(learningDraft[key] && !confirm('替换尚未提交的学习草稿？'))return
+  const limit=asSkill?500:2000
+  if(text.length>limit && !confirm('内容较长，将取前 '+limit+' 字作为草稿，之后可以编辑。继续吗？'))return
+  learningDraft[key]=text.slice(0,limit)
+  learningPanel.value=asSkill?'growth':'memories'
+  navigate('成长')
+}
+function planFrom(index:number){
+  const text=messages.value[index].content
+  const question=messages.value[index-1]?.content||''
+  if(hasAssignment(assignment)&&!confirm('替换当前工作草稿？'))return
+  if((text.length>14000||question.length>1000)&&!confirm('内容较长，将截取目标前 1,000 字和回复前 14,000 字，可在确认前编辑。继续吗？'))return
+  Object.assign(assignment,assignmentDraft(model.value==='mock'?props.home.models[0]?.id:model.value),{objective:question.slice(0,1000),source:text.slice(0,14000)})
+  openCard('目标','new')
+}
+function viewProjects(){
+  showFiles.value=true
+  projects.value?.showModal()
+}
+function conversation(next=''){
+  drawer.value?.close()
+  navigate('工作台')
+  if(next && next===cid.value)return
+  run(async()=>{await switchChat(next);await nextTick();inputBox.value?.focus()})
+}
 const settings=[['构成','人物概览',Layers],['人格','人格',BookUser],['素材','素材',Images],['能力','能力',Blocks],['版本','版本',GitBranch]] as const
 const isSetup=computed(()=>settings.some(([key])=>tab.value===key))
-const locationTitle=computed(()=>[...mainLinks,...settings].find(([key])=>key===tab.value)?.[1]||'学习和记忆')
+const locationTitle=computed(()=>settings.find(([key])=>key===tab.value)?.[1]||names[tab.value])
 const drawer=ref<HTMLDialogElement>()
 const mobile=ref(window.matchMedia('(max-width: 820px)').matches)
 const narrow=window.matchMedia('(max-width: 820px)')
@@ -44,27 +75,51 @@ function improve(page:string,id:string,title:string){
   window.scrollTo(0,0)
 }
 function navigate(name:string){
-  if(name==='工作台' && !returnTitle.value)deskTask.value=''
-  if(name==='工作台')returnTitle.value=''
+  if(name==='记录' && !returnTitle.value)deskTask.value=''
+  if(name==='记录'||name==='工作台')returnTitle.value=''
+  if(optionsPanel.value)optionsPanel.value.open=false
 
   drawer.value?.close()
   window.scrollTo(0,0)
   tab.value=name
   clear()
-  if(name==='对话')scroll()
+  if(name==='工作台')scroll()
 }
 const initialRole=ref('')
 const reviewTask=ref('')
 function openCard(name:string,key?:string){
   if(name==='工作')name='工作台'
+  if(name==='记录'&&key){navigate(name);deskTask.value=key;return}
   if(name==='目标')goalId.value=key||''
   if(name==='素材')initialRole.value=key||''
   if(name==='制作')reviewTask.value=key||''
   navigate(name)
 }
-const tab = ref(props.startChat?'对话':props.setupPerson?'构成':'工作台'), detail = ref<Detail>(), busy = ref(false), error = ref(''), notice = ref('')
+const tab = ref(props.setupPerson?'构成':'工作台'), detail = ref<Detail>(), busy = ref(false), error = ref(''), notice = ref('')
 const sessions = computed(() => props.home.sessions.filter(s => s.person_id === id))
-const cid = ref(''), model = ref('mock'), draft = ref(''), persona = ref(''), note = ref('')
+const cid = ref(''), model = ref(''), persona = ref(''), note = ref('')
+// Unsent text stays local to this mounted person's workspace.
+const drafts=reactive(new Map<string,string>())
+const draft=computed({
+  get:()=>drafts.get(cid.value)||'',
+  set:(value:string)=>{if(value)drafts.set(cid.value,value);else drafts.delete(cid.value)}
+})
+const newModel=ref(''), historyQuery=ref('')
+const shownSessions=computed(()=>{
+  const q=historyQuery.value.trim().toLowerCase()
+  return sessions.value.filter(s=>!q || [s.title,date(s.updated_at),drafts.get(s.conversation_id)].join(' ').toLowerCase().includes(q))
+})
+const copied=ref(-1)
+let copiedTimer:number
+onBeforeUnmount(()=>window.clearTimeout(copiedTimer))
+async function copyReply(index:number,text:string){
+  try{
+    await navigator.clipboard.writeText(text)
+    copied.value=index
+    window.clearTimeout(copiedTimer)
+    copiedTimer=window.setTimeout(()=>copied.value=-1,1800)
+  }catch{error.value='浏览器未允许复制，请选中文字手动复制。'}
+}
 const messages = ref<Message[]>([]), log = ref<HTMLElement>(), upload = ref<HTMLInputElement>()
 const editingBase = ref<string | null>(null)
 const modelKnown = computed(() => model.value === 'mock' || props.home.models.some(m => m.id === model.value))
@@ -88,7 +143,9 @@ function discardDraft(){
   editingBase.value=detail.value?.base??null
 }
 const profession=ref(''),audience=ref(''),mission=ref('')
-const hasDraft=computed(()=>!!(changed.value||profession.value||audience.value||mission.value))
+const assignment=reactive(assignmentDraft(props.home.models[0]?.id))
+const inbox=reactive({filter:'全部',query:'',limit:8})
+const hasDraft=computed(()=>!!(drafts.size||learningDraft.goal||learningDraft.name||learningDraft.content||hasAssignment(assignment)||changed.value||profession.value||audience.value||mission.value))
 function beforeLeave(event:BeforeUnloadEvent){
   event.preventDefault()
   event.returnValue=true
@@ -147,28 +204,53 @@ async function refresh(reset = false) {
   profile.value={gender:current.person.gender??'',birth_month:current.person.birth_month??'',age:current.person.birth_month?'':String(current.person.age??''),name:current.person.display_name,bio:current.person.bio,state:current.person.lifecycle_state}
   detail.value = current
 }
-function scroll() { nextTick(() => { if (log.value) log.value.scrollTop = log.value.scrollHeight }) }
+const follow=ref(true)
+function onScroll(){
+  const el=log.value
+  if(el && el.clientHeight)follow.value=el.scrollHeight-el.clientHeight-el.scrollTop<60
+}
+function scroll(force=false) {
+  if(force)follow.value=true
+  nextTick(()=>{if(log.value && follow.value)log.value.scrollTop=log.value.scrollHeight})
+}
+function sizeInput(){
+  const el=inputBox.value
+  if(!el)return
+  el.style.height='auto'
+  el.style.height=Math.min(el.scrollHeight,window.innerHeight*0.28)+'px'
+}
+watch([draft,tab,mobile],()=>nextTick(sizeInput))
 async function switchChat(next = '') {
-  if (next !== cid.value && draft.value && !confirm('切换对话将清空未发送的消息，继续吗？')) return
+  if(!cid.value)newModel.value=model.value
   const session = sessions.value.find(s => s.conversation_id === next)
   const rows = next ? await api<Message[]>(`${path}/messages/${next}`) : []
-  cid.value = next; model.value = session?.model_profile || detail.value?.model || 'mock'
-  draft.value = ''; messages.value = rows; scroll()
+  cid.value = next
+  model.value=session?.model_profile || newModel.value || detail.value?.model || props.home.models[0]?.id || 'mock'
+  copied.value=-1
+  messages.value = rows; scroll(true)
 }
-onMounted(() => run(async () => { await refresh(true); await switchChat(props.startChat||sessions.value[0]?.conversation_id) }))
+onMounted(() => run(async () => { await refresh(true); await switchChat(props.startChat) }))
 function send() {
   const message = draft.value.trim()
   if (!message || !modelKnown.value) return
   run(async () => {
     const before = messages.value
     messages.value = [...before, {role:'user',content:message}, {role:'assistant',content:''}]
-    draft.value = ''; scroll()
+    if(!cid.value)newModel.value=model.value
+    draft.value = ''; scroll(true)
     try {
       await stream(`${path}/chat`, { conversation:cid.value || null, model:model.value, message }, (conversation, reply) => {
-        cid.value = conversation
+        if(conversation)cid.value = conversation
         messages.value[messages.value.length - 1].content = reply
         scroll()
       })
+      // Read back the persisted turn, including only tools the server actually ran.
+      if(cid.value){
+        try{
+          messages.value=await api<Message[]>(path+'/messages/'+cid.value)
+          scroll()
+        }catch{notice.value='已收到回复，操作记录暂时无法刷新。'}
+      }
     } catch(e) {
       messages.value = before
       draft.value = message
@@ -236,40 +318,44 @@ function download() {
         <button class="who" aria-label="我的数字人" :disabled="busy" @click="emit('library')">
           <img :src="image" alt=""><span><strong>{{person.display_name}}</strong><small>{{person.bio||'我的数字人'}}</small></span><ChevronsUpDown/>
         </button>
-        <nav aria-label="工作和产出">
-          <small>工作和产出</small>
-          <button v-for="[key,name,icon] in mainLinks" :key="key" :aria-current="key===tab?'page':undefined" :disabled="busy" @click="navigate(key)">
-            <component :is="icon"/>{{name}}
+        <button class="new-thread" :disabled="busy" @click="conversation()"><Plus/>{{drafts.has('')&&cid?'继续新对话草稿':'新对话'}}</button>
+        <label class="history-search" v-if="sessions.length">
+          <Search/><input type="search" aria-label="搜索历史对话" v-model="historyQuery" placeholder="搜索标题、日期或草稿" @keydown.esc.stop="historyQuery=''">
+        </label>
+        <nav class="threads" aria-label="最近对话">
+          <small><History/>最近对话</small>
+          <button v-for="s in shownSessions" :key="s.conversation_id" :disabled="busy" :aria-current="cid===s.conversation_id && tab==='工作台'?'page':undefined" @click="conversation(s.conversation_id)">
+            <span :title="s.title">{{s.title||'未命名对话'}}</span>
+            <small>{{date(s.updated_at)}} <em v-if="drafts.has(s.conversation_id)">草稿</em></small>
           </button>
+          <button v-if="sessions.length&&!shownSessions.length" @click="historyQuery=''">无匹配，清除搜索</button>
+          <small v-if="!sessions.length">对话会保存在这里</small>
         </nav>
-        <nav aria-label="数字人成长">
-          <small>数字人成长</small>
-          <button :disabled="busy" :aria-current="tab==='成长'?'page':undefined" @click="navigate('成长')"><Sprout/>学习和记忆</button>
-          <button :disabled="busy" :aria-current="isSetup?'page':undefined" @click="navigate('构成')"><UserRoundPen/>基础完善</button>
-        </nav>
-        <span class="spacer"/>
-        <nav class="utilities" aria-label="全局设置">
+        <details class="preferences" ref="optionsPanel">
+          <summary><Settings2/>设置与成长</summary>
+          <button :disabled="busy" @click="navigate('成长')"><Sprout/>学习和记忆</button>
+          <button :disabled="busy" @click="navigate('构成')"><UserRoundPen/>基础完善</button>
           <button :disabled="busy" @click="drawer?.close();emit('extensions')"><Puzzle/>扩展管理</button>
           <button :disabled="busy" @click="drawer?.close();emit('models')"><SlidersHorizontal/>模型设置</button>
-        </nav>
+        </details>
       </div>
     </Teleport>
     <div class="stage-content">
       <div class="trail">
         <button v-if="mobile" class="plain" aria-label="打开导航" @click="drawer?.showModal()"><Menu/></button>
         <button class="plain" :disabled="busy" @click="emit('library')">{{person.display_name}}</button><ChevronRight/>
-        <button v-if="deskTask && tab==='工作台'" class="plain" :disabled="busy" @click="navigate('工作台')">工作台</button>
-        <ChevronRight v-if="deskTask && tab==='工作台'"/>
-        <strong>{{deskTask && tab==='工作台'?'任务详情':locationTitle}}</strong>
+        <button v-if="tab!=='工作台'" class="plain" :disabled="busy" @click="navigate('工作台')">返回工作台</button>
+        <strong v-if="!mobile || tab==='工作台'">{{deskTask && tab==='记录'?'任务详情':locationTitle}}</strong>
         <span class="spacer"/>
-        <small class="local-status"><i/>本机 · {{home.workspace}}</small>
+        <button v-if="tab==='工作台'" class="plain journal" :disabled="busy" @click="navigate('记录')"><Inbox/>工作记录 <b v-if="person.work?.review">{{person.work.review}} 待审核</b></button>
+        <button v-else-if="tab==='记录'&&deskTask" class="plain" :disabled="busy" @click="deskTask=''">工作记录</button>
       </div>
-      <div class="canvas">
+      <div class="canvas" :class="{talking:tab==='工作台'}">
         <nav v-if="isSetup" class="subpages" aria-label="基础完善">
           <button v-for="[key,name,icon] in settings" :key="key" :disabled="busy" :aria-current="key===tab" @click="navigate(key)"><component :is="icon"/>{{name}}</button>
         </nav>
     <div v-if="returnTitle && (isSetup||tab==='成长')" class="return-task row">
-      <span>正在改进 · {{returnTitle}}</span><button :disabled="busy" @click="navigate('工作台')">返回原任务</button>
+      <span>正在改进 · {{returnTitle}}</span><button :disabled="busy" @click="navigate('记录')">返回原任务</button>
     </div>
     <details v-if="detail && tab==='构成'">
       <summary>人物资料 · {{ detail.person.lifecycle_state==='active'?'使用中':detail.person.lifecycle_state==='paused'?'已停用':'已归档' }}</summary>
@@ -284,43 +370,51 @@ function download() {
     </details>
     <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
     <template v-if="detail">
-      <div v-show="tab==='对话'" class="chat">
-        <aside>
-          <button :disabled="busy" @click="run(()=>switchChat())"><Plus/> 新对话</button>
-          <small><History/> 最近对话</small>
-          <p v-if="!sessions.length">还没有对话记录</p>
-          <button v-for="s in sessions" :key="s.conversation_id" :disabled="busy" :aria-current="cid===s.conversation_id" @click="run(()=>switchChat(s.conversation_id))">
-            {{ s.title || date(s.updated_at) }}<small>{{ s.model_profile==='mock'?'离线回声':s.model_profile }} · {{ s.conversation_id.slice(-5) }}</small>
-          </button>
-        </aside>
-        <div class="thread">
-          <div class="row mobile-history"><select aria-label="最近对话" :value="cid" :disabled="busy" @change="e=>run(()=>switchChat((e.target as HTMLSelectElement).value))">
-            <option value="">新对话</option><option v-for="s in sessions" :key="s.conversation_id" :value="s.conversation_id">{{ date(s.updated_at) }} · {{ s.conversation_id.slice(-5) }}</option>
-          </select></div>
-          <div class="log" ref="log" role="log">
-            <div v-if="!messages.length" class="welcome"><img :src="image" alt=""><h2>和{{ person.display_name }}聊聊</h2>
-              <p>{{ detail.base ? '已启用发布的人格。' : '可以直接开始，也可以先在「人格」中设定角色和语气。' }}</p>
+      <div v-show="tab==='工作台'" class="thread" :class="{fresh:!messages.length}">
+          <div class="log" ref="log" role="log" @scroll.passive="onScroll">
+            <div v-if="!messages.length" class="welcome"><img :src="image" alt="">
+              <h1>我是 {{person.display_name}}</h1>
+              <p>今天想让我完成什么？</p>
             </div>
             <div v-for="(msg,index) in messages" :key="index" class="message" :class="msg.role">
               <img v-if="msg.role==='assistant'" :src="image" :alt="person.display_name">
-              <div v-if="msg.role==='assistant'" class="markdown" v-html="render(msg.content) || (busy ? '正在回复…' : '（空消息）')"></div>
+              <div v-if="msg.role==='assistant'" class="response">
+                <div class="markdown" v-html="render(msg.content) || (busy ? '正在回复…' : '（空消息）')"></div>
+                <div class="reply-links" v-if="msg.content && !busy">
+                  <button v-if="msg.tools?.some(t=>t.startsWith('code.'))" @click="viewProjects">查看项目文件</button>
+                  <button v-if="msg.tools?.includes('capability.propose')" @click="navigate('记录')">查看待确认任务</button>
+                  <button v-if="msg.tools?.includes('memory.propose')" @click="learningPanel='memories';navigate('成长')">审核记忆</button>
+                  <button class="copy-reply" @click="copyReply(index,msg.content)"><Copy/>{{copied===index?'已复制':'复制'}}</button>
+                  <details><summary>使用这条回复</summary>
+                    <button @click="planFrom(index)">转为工作目标</button>
+                    <button @click="learnFrom(msg.content,false)">整理为记忆</button>
+                    <button @click="learnFrom(msg.content,true)">提炼为学习目标</button>
+                  </details>
+                </div>
+              </div>
               <div v-else>{{ msg.content }}</div>
             </div>
           </div>
+          <div class="jump" v-if="!follow && messages.length">
+            <button @click="scroll(true)"><ArrowDown/>回到最新</button>
+          </div>
           <div class="composer">
-            <textarea v-model="draft" :disabled="busy" maxlength="16000" rows="3" aria-label="消息" placeholder="输入消息，Shift + Enter 换行" @keydown="onKey"></textarea>
+            <textarea ref="inputBox" v-model="draft" :disabled="busy" maxlength="16000" rows="2" aria-label="消息" placeholder="描述你的目标，或告诉我哪里需要改进…" @keydown="onKey"></textarea>
             <div class="row"><Box/>
               <select aria-label="模型" v-model="model" :disabled="!!cid || busy">
                 <option value="mock">离线回声</option><option v-for="m in home.models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.model }}</option>
                 <option v-if="!modelKnown" :value="model">{{ model }}（未配置）</option>
               </select>
               <button v-if="!home.models.length" class="plain" :disabled="busy" @click="emit('models')">添加模型</button>
-              <span class="spacer"></span><button class="primary send" aria-label="发送" :disabled="!draft.trim() || busy || !modelKnown" @click="send"><ArrowUp/></button>
+              <span class="spacer"></span><small v-if="draft.length>14000">{{draft.length}} / 16000</small><button class="primary send" aria-label="发送" :disabled="!draft.trim() || busy || !modelKnown" @click="send"><ArrowUp/></button>
             </div>
           </div>
           <small class="hint">{{ model==='mock' ? '离线回声仅重复输入，不生成智能回复。' : '对话与上下文将发送至所选模型服务。' }}{{ cid ? ' 切换模型请新建对话。' : '' }}</small>
         </div>
-      </div>
+        <dialog class="project-results" ref="projects" @close="showFiles=false" @cancel="busy && $event.preventDefault()">
+          <button class="plain" :disabled="busy" @click="projects?.close()"><X/>返回</button>
+          <Code v-if="showFiles" :person="id" :models="home.models" :reload="reload" @busy="busy=$event"/>
+        </dialog>
       <section v-if="tab==='人格'" class="inner persona">
         <div class="inner-head">
           <div><div class="inner-title"><h2>人格设定</h2>
@@ -383,10 +477,10 @@ function download() {
         <div class="list"><div v-for="a in detail.assets" :key="a.id" class="row"><small>{{ kinds[a.kind] || a.kind }}</small>{{ a.name || a.id }}<span class="spacer"></span><small>{{ date(a.date) }}</small></div></div>
         </details>
       </div>
-      <WorkDesk :name="person.display_name" v-if="tab==='工作台'" v-model:task="deskTask" :person="id" @go="openCard" @improve="improve" @busy="busy=$event"/>
-      <Work v-if="tab==='目标'" :initial="goalId" @selected="goalId=$event" @improve="improve" :key="id" :person="id" :models="home.models" :reload="reload" @capabilities="navigate('能力')" @busy="busy=$event"/>
-      <Code v-if="tab==='编程'" :key="id" :person="id" :models="home.models" :reload="reload" @busy="busy=$event"/>
-      <Growth v-if="tab==='成长'" v-model:panel="learningPanel" :key="id" :person="id" @busy="busy=$event" />
+      <WorkDesk :inbox="inbox" :draft="assignment" :name="person.display_name" v-if="tab==='记录'" v-model:task="deskTask" :person="id" @go="openCard" @improve="improve" @busy="busy=$event"/>
+      <Work :draft="assignment" v-if="tab==='目标'" :initial="goalId" @selected="goalId=$event" @improve="improve" :key="id" :person="id" :models="home.models" :reload="reload" @capabilities="navigate('能力')" @busy="busy=$event"/>
+
+      <Growth :draft="learningDraft" v-if="tab==='成长'" v-model:panel="learningPanel" :key="id" :person="id" @busy="busy=$event" />
       <Workshop @improve="improve" :initial-task="reviewTask" @opened="reviewTask=''" v-if="tab==='制作'" :person="person" :detail="detail" :reload="reload" @busy="busy = $event" />
       <Overview v-if="tab==='构成'" :person="person" :detail="detail" :reload="reload" @go="openCard" @busy="busy=$event" />
       <PersonCapabilities v-if="tab==='能力'" :person="id" :reload="reload" @busy="busy=$event" />
@@ -407,10 +501,6 @@ function download() {
     </template>
       </div>
     </div>
-    <nav class="dock" v-if="mobile" aria-label="常用操作">
-      <button v-for="[key,name,icon] in mainLinks.slice(0,3)" :key="key" :aria-current="tab===key" :disabled="busy" @click="navigate(key)"><component :is="icon"/>{{name}}</button>
-      <button @click="drawer?.showModal()"><Menu/>更多</button>
-    </nav>
   </section>
 </template>
 

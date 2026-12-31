@@ -66,7 +66,7 @@ const recent=computed(()=> {
 const startChat=ref(''), setupPerson=ref(false)
 const studio=ref<InstanceType<typeof Studio>>()
 function canLeave(){
-  return !studio.value?.hasDraft || confirm('离开工作台将丢失未发布的人格草稿。确定离开吗？')
+  return !studio.value?.hasDraft || confirm('离开工作台将丢失尚未保存的草稿。确定离开吗？')
 }
 function enter(id: string, conversation='',setup=false) { if(!canLeave())return; setupPerson.value=setup; if(!id)load().catch(e=>error.value=explain(e)); startChat.value=conversation; selected.value = id; page.value = ''; error.value = ''; filter.value = '' }
 async function submit() {

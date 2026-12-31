@@ -147,11 +147,26 @@ pub(super) async fn messages(
     Path((id, cid)): Path<(String, String)>,
 ) -> Data {
     owned(&ws, &id, &cid).await?;
+    // Only expose successful tool names, never their arguments or raw output.
+    let calls: Vec<(i64,String)> = sqlx::query_as(
+        "SELECT DISTINCT m.seq, t.tool_id FROM messages m JOIN tool_calls t ON t.run_id=m.run_id
+         WHERE m.conversation_id=? AND m.role='assistant' AND t.status='ok' ORDER BY m.seq,t.tool_id"
+    ).bind(&cid).fetch_all(&ws.pool).await.map_err(AipError::Db)?;
+    let mut tools = std::collections::HashMap::<i64, Vec<String>>::new();
+    for (seq, name) in calls {
+        tools.entry(seq).or_default().push(name);
+    }
     let rows: Vec<_> = app::conversation::messages(&ws.pool, &cid)
         .await?
         .into_iter()
         .filter(|m| matches!(m.role.as_str(), "user" | "assistant"))
-        .map(|m| json!({"role":m.role,"content":m.content_text.unwrap_or_default()}))
+        .map(|m| {
+            let mut row = json!({"role":m.role,"content":m.content_text.unwrap_or_default()});
+            if let Some(names) = tools.remove(&m.seq) {
+                row["tools"] = json!(names)
+            }
+            row
+        })
         .collect();
     Ok(Json(json!(rows)))
 }

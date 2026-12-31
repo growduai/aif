@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { BookOpen, Brain, GraduationCap, Upload } from 'lucide-vue-next'
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, toRefs } from 'vue'
 import { api, date, explain } from './api'
-const props = defineProps<{person:string}>()
+const props = defineProps<{person:string;draft:{content:string;goal:string;name:string}}>()
 const emit = defineEmits<{busy:[value:boolean]}>()
 const base = 'people/' + props.person + '/'
 const sections = {documents:'知识库', memories:'长期记忆', growth:'学习记录'}
@@ -16,7 +16,7 @@ const panel = defineModel<Panel>('panel',{default:'documents'})
 const busy = ref(false), error = ref(''), notice = ref('')
 const docs = ref<{document_id:string;rel_path:string;current_revision:number}[]>([])
 const hits = ref<{source_id:string;chunk_id:string;text:string;heading_path:string}[]>([])
-const query = ref(''), content = ref(''), category = ref('preference')
+const query = ref(''), category = ref('preference')
 const memories = ref<Memories>({pending:[],active:[]})
 const history = ref<{skills:[string,string,string,string,string|null][];activities:[string,string,string][]}>({skills:[],activities:[]})
 const labels:Record<string,string> = {fact:'事实',preference:'偏好',rule:'规则',planned:'计划中',in_progress:'学习中',applied:'已应用',rejected:'已退回',cancelled:'已取消',learning:'学习中',practicing:'练习中',mastered:'已掌握',paused:'已暂停'}
@@ -38,7 +38,7 @@ function open(key:Panel) {
     }
   })
 }
-const name = ref(''), goal = ref('')
+const {name,goal,content}=toRefs(props.draft)
 const inputs = ref<Record<string,{doc:string;required:string}>>({})
 type Report = {verdict:string;failures:string[];eval_run_id:string;doc:string}
 const reports = ref<Record<string,Report>>({})
