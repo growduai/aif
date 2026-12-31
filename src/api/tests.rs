@@ -216,9 +216,16 @@ async fn studio_import_confirm_save_and_preview() {
     let before = json_call(&app, &base, Value::Null).await;
     assert_eq!(before["studio"]["confirmed"], 0);
     assert_eq!(before["studio"]["total"], 6);
-    for role in ["voice", "portrait", "brand", "logo", "intro", "outro"] {
-        // 跳步导入被拒绝
-        let recipe = json!({"role": role, "provider": "local", "model": "import", "prompt": "测试", "voice_id": "zh"});
+    for role in [
+        "presenter",
+        "outro",
+        "logo",
+        "brand",
+        "portrait",
+        "intro",
+        "voice",
+    ] {
+        let recipe = json!({"role":role});
         let body = multipart(&[
             ("recipe", "application/json", recipe.to_string().as_bytes()),
             ("file", "application/octet-stream", &fake(role)),
@@ -1188,4 +1195,31 @@ async fn code_snapshot_and_project_isolation() {
         json_call(&app, &other, json!({"action":"list"})).await["items"],
         json!([])
     );
+}
+
+#[tokio::test]
+async fn citations_use_owned_revision_and_include_tables() {
+    let (_root, app) = setup().await;
+    let a = person(&app).await;
+    let b = person(&app).await;
+    json_call(&app,&format!("{a}/documents"),json!({"name":"sample.md","content":"| Name | File |\n|---|---|\n| entry | `example.c:2` |"})).await;
+    let docs = json_call(&app, &format!("{a}/documents"), Value::Null).await;
+    let mut req = json!({"document":docs[0]["document_id"],"revision":1,"file":"example.c","old":"a\nb\nc","new":"start\na\nb\nc"});
+    let report = json_call(&app, &format!("{a}/citations"), req.clone()).await;
+    assert_eq!(report["rows"][0]["target"], 3);
+    call(
+        &app,
+        &format!("{b}/citations"),
+        Some(req.to_string().into_bytes()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    req["revision"] = json!(2);
+    call(
+        &app,
+        &format!("{a}/citations"),
+        Some(req.to_string().into_bytes()),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
 }

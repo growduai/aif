@@ -202,3 +202,54 @@ pub(super) async fn code(
             .result,
     ))
 }
+
+#[derive(Deserialize)]
+pub(super) struct Compare {
+    document: String,
+    revision: i64,
+    file: String,
+    old: String,
+    new: String,
+}
+
+pub(super) async fn compare(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    Json(c): Json<Compare>,
+) -> Data {
+    ws.person(&id).await?;
+    app::capability::ensure_person_loaded(&ws.pool, &id, "aip.document").await?;
+    let doc = app::document::doc_list(&ws.pool, &id)
+        .await?
+        .into_iter()
+        .find(|d| {
+            d.document_id == c.document && d.current_revision == c.revision && d.status == "active"
+        })
+        .ok_or_else(|| invalid("文档不可用或版本已变，请重新选择。"))?;
+    let text =
+        app::document::revision_text(&ws.pool, &ws.root, &id, &doc.document_id, c.revision).await?;
+    let mut report = app::citations::compare(&text, &c.file, &c.old, &c.new)?;
+    report["document"] = json!(doc.rel_path);
+    report["revision"] = json!(c.revision);
+    report["document_id"] = json!(doc.document_id);
+    Ok(Json(report))
+}
+
+pub(super) async fn verify_sources(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<Value>,
+) -> Data {
+    ws.person(&id).await?;
+    app::capability::ensure_person_loaded(&ws.pool, &id, "aip.document").await?;
+    let ctx = tools::ToolCtx {
+        pool: &ws.pool,
+        ws_root: &ws.root,
+        person_id: &id,
+    };
+    Ok(Json(
+        tools::execute("document.verify_sources", &input, &ctx)
+            .await?
+            .result,
+    ))
+}

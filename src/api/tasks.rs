@@ -656,3 +656,25 @@ pub(super) async fn add_wechat(State(ws): State<Shared>, Json(input): Json<NewWe
     )?;
     Ok(Json(json!(app::accounts::list(&ws.root)?)))
 }
+
+pub(super) async fn lesson(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Data {
+    ws.person(&id).await?;
+    let _shared = app::runtime_lock::shared(&ws.root)?;
+    let _lease = app::runtime_lock::reserve(&ws.root, &id)?;
+    let (tid, state) = app::file_task::from_revision(
+        &ws.pool,
+        &ws.root,
+        &id,
+        body["document"].as_str().unwrap_or_default(),
+        body["revision"].as_i64().unwrap_or_default(),
+        "lesson.render",
+        json!({}),
+    )
+    .await
+    .map_err(usage_error)?;
+    Ok(Json(json!({"task_id":tid,"state":state})))
+}

@@ -249,3 +249,31 @@ pub(super) async fn learn(
         }
     }
 }
+
+pub(super) async fn lesson_sources(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
+    check(&ws, &id, "aip.document").await?;
+    let assets = app::asset::list(&ws.pool, &id).await?;
+    let mut list = Vec::new();
+    for doc in document::doc_list(&ws.pool, &id).await? {
+        let mut item = json!(doc);
+        if let Ok(source) = document::revision_text(
+            &ws.pool,
+            &ws.root,
+            &id,
+            &doc.document_id,
+            doc.current_revision,
+        )
+        .await
+        {
+            let key = format!("lesson.v1/{}", aip::ids::sha256_hex(source.as_bytes()));
+            if !assets.iter().any(|a| a.notes.as_deref() == Some(&key)) {
+                continue;
+            }
+            if let Some(title) = source.lines().find_map(|line| line.strip_prefix("# ")) {
+                item["title"] = json!(title.chars().take(100).collect::<String>());
+            }
+        }
+        list.push(item);
+    }
+    Ok(Json(json!(list)))
+}

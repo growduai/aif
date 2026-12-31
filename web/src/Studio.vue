@@ -16,7 +16,25 @@ import { render } from './render'
 const props = defineProps<{ home: Home; person: Person; reload: () => Promise<void> }>()
 const emit = defineEmits<{ busy: [value: boolean]; models: [] }>()
 const id = props.person.person_id, path = `people/${id}`
-const tabs = [['构成', Layers], ['对话', MessageCircle], ['工作', Briefcase], ['编程', SquareCode], ['人格', BookUser], ['成长', Sprout], ['素材', Images], ['制作', Clapperboard], ['能力', Blocks], ['版本', GitBranch]] as const
+const sections = [
+  {title:'基础完善',icon:Layers,items:[['构成',Layers],['人格',BookUser],['素材',Images],['能力',Blocks],['版本',GitBranch]]},
+  {title:'学习和记忆',icon:Sprout,items:[['成长',Sprout]]},
+  {title:'工作和产出',icon:Briefcase,items:[['工作',Briefcase],['对话',MessageCircle],['编程',SquareCode],['制作',Clapperboard]]}
+] as const
+const lastPage = new Map<string,string>()
+const current = computed(()=>sections.find(g=>g.items.some(([name])=>name===tab.value))||sections[0])
+const learningPanel=ref<'documents'|'memories'|'growth'>('documents')
+function navigate(name:string){
+  lastPage.set(current.value.title,tab.value)
+  tab.value=name
+  clear()
+  if(name==='对话')scroll()
+}
+function switchSection(section:typeof sections[number]){
+  if(current.value!==section)navigate(lastPage.get(section.title)||section.items[0][0])
+}
+const initialRole=ref('')
+function openCard(name:string,key?:string){initialRole.value=key||'';navigate(name)}
 const tab = ref('构成'), detail = ref<Detail>(), busy = ref(false), error = ref(''), notice = ref('')
 const sessions = computed(() => props.home.sessions.filter(s => s.person_id === id))
 const cid = ref(''), model = ref('mock'), draft = ref(''), persona = ref(''), note = ref('')
@@ -24,7 +42,7 @@ const messages = ref<Message[]>([]), log = ref<HTMLElement>(), upload = ref<HTML
 const editingBase = ref<string | null>(null)
 const modelKnown = computed(() => model.value === 'mock' || props.home.models.some(m => m.id === model.value))
 const kinds: Record<string,string> = { voice: '声音', image: '图片', video: '视频' }
-const image = computed(()=>portrait(props.person.display_name))
+const image = computed(()=>props.person.avatar || portrait(props.person.display_name))
 const profession=ref(''),audience=ref(''),mission=ref('')
 function addRole(){
   const block=['# 职业与工作目标','我是一名'+profession.value+'。','我的服务对象是'+audience.value+'。','我的工作目标是'+mission.value+'。'].join('\n')
@@ -158,7 +176,17 @@ function download() {
   <section class="studio">
     <div class="identity row"><img :src="image" alt=""><div><h1>{{ person.display_name }}</h1>
       <small>{{ [person.bio || '数字人',person.gender,person.age!=null?person.age+' 岁':''].filter(Boolean).join(' · ') }} · {{ id.slice(-5) }}</small></div></div>
-    <details v-if="detail">
+    <nav class="sections" aria-label="数字人工作台">
+      <button v-for="item in sections" :key="item.title" :disabled="busy"
+        :aria-current="item===current" @click="switchSection(item)">
+        <component :is="item.icon"/>{{item.title}}
+      </button>
+    </nav>
+    <nav v-if="current.items.length>1" class="subpages" :aria-label="current.title">
+      <button v-for="[label,icon] in current.items" :key="label" :disabled="busy"
+        :aria-current="label===tab" @click="navigate(label)"><component :is="icon"/>{{label}}</button>
+    </nav>
+    <details v-if="detail && tab==='构成'">
       <summary>人物资料 · {{ detail.person.lifecycle_state==='active'?'使用中':detail.person.lifecycle_state==='paused'?'已停用':'已归档' }}</summary>
       <form class="pane" @submit.prevent="saveProfile">
         <label>名称<input v-model="profile.name" maxlength="40" required></label>
@@ -169,8 +197,6 @@ function download() {
         <button class="primary" :disabled="busy || !profile.name.trim()">保存资料</button>
       </form>
     </details>
-    <nav><button v-for="[label, icon] in tabs" :key="label" :disabled="busy" :aria-current="label===tab" @click="tab=label; clear(); scroll()">
-      <component :is="icon"/>{{ label }}</button></nav>
     <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
     <template v-if="detail">
       <div v-show="tab==='对话'" class="chat">
@@ -212,7 +238,7 @@ function download() {
       </div>
       <div v-if="tab==='人格'" class="pane">
         <h2>人格设定</h2><p>用第一人称写「我是谁、对谁说话、怎么说、什么不做」。用第三人称介绍人物时，模型会把它当成资料而不是自己的身份。发布后的下一轮对话生效；换了身份建议新建对话，旧回答会留在上下文里。</p>
-        <p v-if="!detail.snapshot_matches" role="status">当前人格与分支快照不同。<button class="plain" @click="tab='版本'">前往保存版本</button></p>
+        <p v-if="!detail.snapshot_matches" role="status">当前人格与分支快照不同。<button class="plain" @click="navigate('版本')">前往保存版本</button></p>
         <details><summary>补充职业与工作目标</summary>
           <form @submit.prevent="addRole">
             <label>职业<input v-model.trim="profession" required placeholder="技术自媒体人"></label>
@@ -237,16 +263,17 @@ function download() {
         </details>
       </div>
       <div v-if="tab==='素材'" class="pane">
-        <h2>人物素材</h2><p>登记图片、音频和视频（单个最大 32 MiB）。素材独立保存，不会自动绑定为形象或声音。</p>
+        <Workshop identity :initial="initialRole" @role="initialRole=$event" :person="person" :detail="detail" :reload="reload" @busy="busy = $event" />
+        <h2>作品与其他素材</h2><p>登记图片、音频和视频（单个最大 32 MiB）。素材独立保存，不会自动绑定为形象或声音。</p>
         <input hidden ref="upload" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.wav,.mp3,.flac,.m4a,.ogg,.mp4,.mov,.webm,.mkv" @change="addAsset">
         <button :disabled="busy" @click="upload?.click()"><Upload/> 添加素材</button>
         <div class="list"><div v-for="a in detail.assets" :key="a.id" class="row"><small>{{ kinds[a.kind] || a.kind }}</small>{{ a.name || a.id }}<span class="spacer"></span><small>{{ date(a.date) }}</small></div></div>
       </div>
-      <Work v-if="tab==='工作'" :key="id" :person="id" :models="home.models" :reload="reload" @capabilities="tab='能力'" @busy="busy=$event"/>
+      <Work v-if="tab==='工作'" :key="id" :person="id" :models="home.models" :reload="reload" @capabilities="navigate('能力')" @busy="busy=$event"/>
       <Code v-if="tab==='编程'" :key="id" :person="id" :models="home.models" :reload="reload" @busy="busy=$event"/>
-      <Growth v-if="tab==='成长'" :key="id" :person="id" @busy="busy=$event" />
+      <Growth v-if="tab==='成长'" v-model:panel="learningPanel" :key="id" :person="id" @busy="busy=$event" />
       <Workshop v-if="tab==='制作'" :person="person" :detail="detail" :reload="reload" @busy="busy = $event" />
-      <Overview v-if="tab==='构成'" :person="person" :detail="detail" :reload="reload" @go="tab=$event" @busy="busy=$event" />
+      <Overview v-if="tab==='构成'" :person="person" :detail="detail" :reload="reload" @go="openCard" @busy="busy=$event" />
       <PersonCapabilities v-if="tab==='能力'" :person="id" :reload="reload" @busy="busy=$event" />
       <div v-if="tab==='版本'" class="pane">
         <div class="row"><h2>版本记录</h2><small><GitBranch/>{{ detail.person.current_branch }}</small></div>
@@ -259,3 +286,11 @@ function download() {
     </template>
   </section>
 </template>
+
+<style scoped>
+.sections{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;background:#e8f0ec;padding:5px;border:0;border-radius:14px;margin:20px 0 14px}
+.sections button{justify-content:center;font-size:16px;font-weight:600;border:0;border-radius:10px;padding:14px 4px}
+.sections button[aria-current=true]{color:white;background:var(--green)}
+.subpages{margin:0 0 14px;gap:clamp(8px,3vw,32px)}
+@media(max-width:600px){.sections button{font-size:13px;gap:0}.sections svg,.subpages svg{display:none}.subpages{gap:4px}.subpages button{font-size:14px}}
+</style>

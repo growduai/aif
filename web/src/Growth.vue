@@ -8,7 +8,8 @@ const sections = {documents:'知识库', memories:'长期记忆', growth:'学习
 type Panel = keyof typeof sections
 type Entry = {content:string;category:string}
 type Memories = {pending:(Entry & {candidate_id:string; created_at:string})[];active:(Entry & {memory_id:string})[]}
-const panel = ref<Panel>('documents'), busy = ref(false), error = ref(''), notice = ref('')
+const panel = defineModel<Panel>('panel',{default:'documents'})
+const busy = ref(false), error = ref(''), notice = ref('')
 const docs = ref<{document_id:string;rel_path:string;current_revision:number}[]>([])
 const hits = ref<{source_id:string;chunk_id:string;text:string;heading_path:string}[]>([])
 const query = ref(''), content = ref(''), category = ref('preference')
@@ -53,7 +54,7 @@ function begin(skill:string) {
   inputs.value[skill] = {doc:'',required:''}
   delete reports.value[skill]
 }
-onMounted(()=>open('documents'))
+onMounted(()=>open(panel.value))
 function upload(event:Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]

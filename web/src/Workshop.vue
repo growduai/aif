@@ -4,21 +4,46 @@ import { Check, History, Upload } from 'lucide-vue-next'
 import { date, explain, request, type Detail, type Operation, type Person, type Studio, type TaskDetail as TaskDetailData } from './api'
 import TaskDetail from './TaskDetail.vue'
 
-const props = defineProps<{ person: Person; detail: Detail; reload: () => Promise<void> }>()
-const emit = defineEmits<{ busy: [value: boolean] }>()
+const props = defineProps<{ identity?:boolean; initial?:string; person: Person; detail: Detail; reload: () => Promise<void> }>()
+const emit = defineEmits<{ busy: [value: boolean];role:[key:string] }>()
 const id = props.person.person_id, path = `people/${id}`
 const data = ref<Studio>(), busy = ref(false), error = ref(''), notice = ref('')
 type Role = keyof typeof labels
-const role = ref<Role>('voice'), url = ref(''), productions = ref<Record<string,string>[]>([]), tasks = ref<Record<string,unknown>[]>([])
+const role = ref<Role>(props.initial==='image'?'portrait':props.initial==='brand'?'brand':props.initial==='video'?'intro':(props.initial as Role)||'voice'), url = ref(''), productions = ref<Record<string,string>[]>([]), tasks = ref<Record<string,unknown>[]>([])
 const provider = ref(''), model = ref(''), voice = ref(''), prompt = ref(''), file = ref<File>(), pick = ref<HTMLInputElement>()
-const note = ref(''), importRole = ref<Role>('voice'), openTask = ref('')
+type Source={title?:string;document_id:string;rel_path:string;current_revision:number}
+const sources=ref<Source[]>([]), source=ref(''), elapsed=ref(0), rendering=ref(false)
+const lessons=computed(()=>ops.value.some(o=>o.operation==='lesson.render' && o.ready && personCaps.value[o.capability]))
+function produce(){
+  const doc=sources.value.find(d=>d.document_id===source.value)
+  if(!doc)return
+  run(async()=>{
+    rendering.value=true
+    elapsed.value=0
+    const timer=setInterval(()=>elapsed.value++,1000)
+    try{
+      const r=await (await request(path+'/tasks/lesson',{document:doc.document_id,revision:doc.current_revision})).json()
+      await loadTasks()
+      openTask.value=r.task_id
+      notice.value=r.state==='ReviewRequired'?'已生成，等待审核。':'请查看任务详情。'
+    }finally{clearInterval(timer);rendering.value=false}
+  })
+}
+const note = ref(''), importRole = ref<Role>(role.value), openTask = ref('')
 const personCaps = ref<Record<string, boolean>>({}), ops = ref<Operation[]>([]), articleTitle = ref(''), articleFiles = ref<FileList>(), articlePick = ref<HTMLInputElement>()
 const articleOp = computed(() => ops.value.find(o => o.operation === 'article.adapt' && o.ready && personLoaded(o.capability)))
 const personLoaded = (id: string) => personCaps.value[id] === true
 const pipelines = ref<string[]>([]), pipeline = ref(''), prodTitle = ref(''), prodFile = ref<File>(), prodPick = ref<HTMLInputElement>()
-const labels = { voice: '声音', portrait: '形象', brand: '品牌名', logo: '标识', intro: '片头', outro: '片尾' }
-const channel: Record<string,string> = { brand: 'chat', voice: 'tts', portrait: 'image', logo: 'image', intro: 'video', outro: 'video' }
-const accept: Record<Role,string> = { voice: '.wav,.mp3', portrait: '.png', brand: '.txt', logo: '.png', intro: '.mp4', outro: '.mp4' }
+const labels = { voice: '声音', portrait: '形象', brand: '品牌名', logo: '标识', intro: '片头', outro: '片尾', presenter:'真人出镜' }
+const channel: Record<string,string> = { brand: 'chat', voice: 'tts', portrait: 'image', logo: 'image', intro: 'video', outro: 'video', presenter:'video' }
+const accept: Record<Role,string> = { voice: '.wav,.mp3', portrait: '.png,.jpg,.jpeg,.webp', brand: '.txt', logo: '.png', intro: '.mp4', outro: '.mp4', presenter:'.mp4' }
+const groups:{name:string;roles:Role[]}[]=[
+  {name:'声音',roles:['voice']},{name:'图像',roles:['portrait']},
+  {name:'品牌',roles:['brand','logo']},{name:'视频',roles:['intro','outro','presenter']}]
+const group=computed(()=>groups.find(g=>g.roles.includes(role.value))!)
+const sourceMode=ref<'local'|'generate'>('local')
+const brandText=ref(''),brandInput=ref('')
+function chooseRole(key:Role){role.value=key;importRole.value=key;emit('role',key);sourceMode.value='local';clear()}
 const step = computed(() => data.value?.steps[role.value])
 const ready = computed(() => data.value?.confirmed === 6)
 const models = computed(() => (data.value?.providers.find(p => p.id === provider.value)?.models as Record<string,string> | undefined)?.[channel[importRole.value]]?.split(',').filter(Boolean) || [])
@@ -39,8 +64,10 @@ async function loadProductions() {
 async function reloadLists() { await loadTasks(); await loadProductions() }
 async function load() {
   data.value = await (await request(`${path}/studio`)).json()
+  if(props.identity)return
   ops.value = await (await request('operations')).json()
   personCaps.value = Object.fromEntries(((await (await request(`${path}/capabilities`)).json()) as { id: string; loaded: boolean }[]).map(c => [c.id, c.loaded]))
+  if(lessons.value)sources.value=await (await request(path+'/lesson-sources')).json()
   pipelines.value = await (await request(`${path}/production-pipelines`)).json()
   pipeline.value = pipelines.value.length === 1 ? pipelines.value[0] : ''
   await loadProductions()
@@ -52,9 +79,10 @@ async function preview() {
   const c = step.value?.candidate
   if (!c) return
   const blob = await (await request(`${path}/studio/${role.value}/preview?candidate=${c}`)).blob()
+  if(role.value==='brand')brandText.value=await blob.text()
   url.value = URL.createObjectURL(blob)
 }
-onMounted(() => run(async () => { await load(); await preview() }))
+onMounted(() => run(async () => { await load(); if(props.identity)await preview() }))
 watch(role, () => run(preview))
 onBeforeUnmount(() => { if (url.value) URL.revokeObjectURL(url.value) })
 function confirm() {
@@ -78,7 +106,7 @@ const referenceChoices = computed(() => {
   return allowed.filter(k => Array.isArray(supported) && supported.includes(k) && data.value?.steps[k].valid)
 })
 watch(importRole, () => {
-  provider.value = model.value = prompt.value = ''
+  provider.value = model.value = prompt.value = brandInput.value = ''
   file.value = undefined
   if (pick.value) pick.value.value = ''
 })
@@ -97,12 +125,22 @@ function generateCandidate() {
   })
 }
 function importCandidate() {
-  const f = file.value
-  if (!f || !provider.value || !model.value || !prompt.value.trim() || (importRole.value === 'voice' && !voice.value.trim())) return
+  const f=importRole.value==='brand' && brandInput.value.trim()
+    ? new File([brandInput.value.trim()],'brand.txt',{type:'text/plain'}) : file.value
+  if(!f)return
   run(async () => {
     const form = new FormData()
-    form.append('recipe', new Blob([JSON.stringify({ role: importRole.value, provider: provider.value, model: model.value, prompt: prompt.value, voice_id: importRole.value === 'voice' ? voice.value : undefined })], { type: 'application/json' }))
-    form.append('file', f)
+    const recipe={role:importRole.value,provider:'local',model:'import',prompt:prompt.value.trim()||f.name}
+    form.append('recipe',new Blob([JSON.stringify(recipe)],{type:'application/json'}))
+    if(importRole.value==='portrait' && /image\/(jpeg|webp)/.test(f.type)){
+      const bitmap=await createImageBitmap(f)
+      const canvas=document.createElement('canvas')
+      canvas.width=bitmap.width;canvas.height=bitmap.height
+      canvas.getContext('2d')!.drawImage(bitmap,0,0);bitmap.close()
+      const png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/png'))
+      if(!png)throw Error('照片无法转换，请上传 PNG')
+      form.append('file',png,'portrait.png')
+    }else form.append('file',f)
     await apply(`${path}/studio/import`, form)
     role.value = importRole.value; file.value = undefined
     if (pick.value) pick.value.value = ''
@@ -152,7 +190,7 @@ function stopPreview() {
 onBeforeUnmount(stopPreview)
 function narration(task:string, action = '', candidate = '') {
   const base = path + '/tasks/' + task + '/narration'
-  const note = action === 'reject' ? promptReason() : ''
+const note = action === 'reject' ? promptReason() : ''
   if (action === 'reject' && !note) return
   if (action === 'accept' && !window.confirm('将此配音用于本次制作？')) return
   const allow_remote = action === 'remote'
@@ -194,20 +232,25 @@ function stage(s: unknown) { return stages[s as string] || s }
 
 <template>
   <div class="workshop">
-    <div class="row"><h2>素材工作室 <small v-if="data">{{ data.confirmed }} / {{ data.total }} 项已确认</small></h2><span class="spacer"></span>
+    <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
+    <template v-if="identity">
+    <div class="row"><h2>人物身份 <small v-if="data">{{ data.confirmed }} / {{ data.total }} 项已确认</small></h2><span class="spacer"></span>
       <form v-if="ready || data?.saved" class="row" @submit.prevent="save"><input aria-label="版本说明" v-model="note" required maxlength="200" placeholder="版本说明"><button class="primary" :disabled="busy || !ready || !note.trim()">保存人物提交</button></form>
     </div>
-    <p>按顺序确认六项素材。预览和对比不改变当前选择；替换上游素材后，引用它的环节需要重新确认。</p>
-    <p role="alert" v-if="error">{{ error }}</p><p role="status" v-if="notice">{{ notice }}</p>
-    <div v-if="data" class="steps">
-      <button v-for="(label, key) in labels" :key="key" :disabled="busy" :aria-current="key===role ? 'true' : undefined" @click="role = key; importRole = key; clear()">
-        <Check v-if="data.steps[key].valid"/><i v-else></i>{{ label }}<small>{{ !data.steps[key].candidate ? '待添加' : data.steps[key].valid ? '已确认' : data.steps[key].confirmed ? '需重新确认' : '待确认' }}</small>
+    <p>各项可单独更新、确认和选回历史版本。保存人物版本后供制作使用。</p>
+    <div class="steps">
+      <button v-for="g in groups" :key="g.name" :disabled="busy" :aria-current="g.name===group.name" @click="chooseRole(g.roles[0])">{{g.name}}</button>
+    </div>
+    <div class="row" v-if="group.roles.length>1">
+      <button v-for="key in group.roles" :key="key" :disabled="busy" :aria-current="role===key" @click="chooseRole(key)">
+        <Check v-if="data?.steps[key]?.valid"/>{{labels[key]}}{{key==='presenter'?'（可选）':''}}
       </button>
     </div>
     <section v-if="step" class="panel">
       <div class="pair">
         <div class="stage">
-          <img v-if="url && role!=='voice' && role!=='intro' && role!=='outro'" :src="url" alt="候选预览">
+          <h2 v-if="url && role==='brand'">{{brandText}}</h2>
+          <img v-else-if="url && (role==='portrait'||role==='logo')" :src="url" alt="候选预览">
           <video v-else-if="url && role!=='voice'" :src="url" controls muted></video>
           <audio v-else-if="url" :src="url" controls></audio>
           <p v-else>还没有候选，可在下方导入文件或生成。</p>
@@ -227,16 +270,27 @@ function stage(s: unknown) { return stages[s as string] || s }
           </div>
         </div>
       </div>
-      <h3>添加素材候选</h3><p>导入文件不会调用供应商。生成前请核对模型和参考素材，品牌名请导入文本文件。</p>
-      <input hidden ref="pick" type="file" :accept="accept[importRole]" @change="onPick">
-      <form @submit.prevent="importCandidate"><fieldset class="row wrap" :disabled="busy">
-        <select aria-label="环节" v-model="importRole"><option v-for="(label, key) in labels" :key="key" :value="key">{{ label }}</option></select>
+      <h3>更新{{labels[role]}}</h3>
+      <div class="row">
+        <button :disabled="busy" :aria-current="sourceMode==='local'" @click="sourceMode='local'">本地上传</button>
+        <button v-if="role!=='brand' && role!=='presenter'" :disabled="busy" :aria-current="sourceMode==='generate'" @click="sourceMode='generate'">模型生成</button>
+      </div>
+      <form v-if="sourceMode==='local'" @submit.prevent="importCandidate">
+        <p>仅保存在本机，请使用本人或已获授权的素材。{{accept[role]}} · 最大 64 MiB</p>
+        <p v-if="role==='voice'">真人录音可作为声音样本保存和试听。上传样本不会自动克隆声音。</p>
+        <fieldset class="row wrap" :disabled="busy">
+          <input v-if="role==='brand'" v-model="brandInput" maxlength="40" aria-label="品牌名称" placeholder="输入品牌名或选择文本文件">
+          <input hidden ref="pick" type="file" :accept="accept[role]" @change="onPick">
+          <button type="button" @click="pick?.click()"><Upload/> {{file?.name||'选择文件'}}</button>
+          <input aria-label="来源说明" v-model="prompt" maxlength="2000" placeholder="来源说明（可选）">
+          <button class="primary" :disabled="!file && !(role==='brand'&&brandInput.trim())">导入候选</button>
+        </fieldset>
+      </form>
+      <form v-else @submit.prevent="generateCandidate"><fieldset class="row wrap" :disabled="busy">
         <select aria-label="供应商" v-model="provider" required><option value="" disabled>供应商</option><option v-for="p in options" :key="p.id" :value="p.id">{{ p.id }}</option></select>
         <select aria-label="模型" v-model="model" required><option value="" disabled>模型</option><option v-for="m in models" :key="m" :value="m">{{ m }}</option></select>
         <input v-if="importRole==='voice'" aria-label="音色 ID" v-model="voice" required maxlength="120" placeholder="音色 ID">
         <input aria-label="配方说明" v-model="prompt" required maxlength="2000" placeholder="生成提示词或导入来源说明">
-        <button type="button" :disabled="busy" @click="pick?.click()"><Upload/> {{ file ? file.name : '选择文件' }}</button>
-        <button :disabled="!file">导入候选</button>
         <template v-if="importRole!=='brand'">
           <label v-for="k in referenceChoices" :key="k"><input type="checkbox" v-model="references" :value="k">参考{{ labels[k] }}</label>
           <button type="button" class="primary" @click="generateCandidate"
@@ -246,7 +300,10 @@ function stage(s: unknown) { return stages[s as string] || s }
         </fieldset>
       </form>
     </section>
-    <section class="panel">
+    </template>
+    <section v-else class="panel">
+      <p v-if="data?.saved">使用 {{person.display_name}} 已保存的声音、形象、品牌、标识和片头片尾。</p>
+      <p v-else>请先在「素材」确认并保存人物身份。</p>
       <h3>制作记录</h3>
       <form v-if="pipelines.length" class="row wrap article" @submit.prevent="createProduction">
         <select v-if="pipelines.length > 1" aria-label="制作流水线" v-model="pipeline">
@@ -284,6 +341,13 @@ function stage(s: unknown) { return stages[s as string] || s }
         </section>
       </div>
         <p v-if="!productions.length">暂无制作记录。{{ pipelines.length ? '在上方新建制作。' : '请为当前人物加载已启用并授权的口播审核流水线。' }}</p></div>
+      <section v-if="lessons" class="box">
+        <h3>用已审母稿制作图文和视频</h3>
+        <p>仅列出已关联原声和视频的母稿。本地制作 PDF、讲解视频、配音和字幕。重新制作会保留旧任务，成片需人工审核。</p>
+        <label>母稿<select aria-label="母稿" v-model="source" :disabled="busy"><option value="">选择知识库文档</option><option v-for="d in sources" :key="d.document_id" :value="d.document_id">{{d.title||d.rel_path}} · v{{d.current_revision}}</option></select></label>
+        <button class="primary" :disabled="busy||!source||!data?.saved" @click="produce">制作图文和视频</button>
+        <p v-if="rendering" role="status"><progress/> 本地制作中 · {{elapsed}} 秒</p>
+      </section>
       <h3>任务</h3>
       <form v-if="articleOp" class="row wrap article" @submit.prevent="createArticle">
           <input aria-label="图文标题" v-model="articleTitle" maxlength="200" placeholder="标题，留空用文档一级标题">
@@ -304,7 +368,7 @@ function stage(s: unknown) { return stages[s as string] || s }
 .workshop h2 small { color: var(--green); font-weight: 600 }
 .workshop h3 { margin: 22px 0 10px }
 .panel { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 12px }
-.steps { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 10px; margin: 18px 0 }
+.steps { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; margin: 18px 0 }
 .steps button { flex-direction: column; gap: 4px; padding: 14px 6px; border-color: transparent; background: #fff }
 .steps button[aria-current=true] { border-color: var(--green); box-shadow: 0 0 0 1px var(--green) }
 .steps svg { width: 20px; height: 20px; color: var(--green) }
@@ -325,5 +389,5 @@ dt { color: #456459 } dd { margin: 0; overflow-wrap: anywhere }
 .article small { flex-basis: 100%; color: #456459 }
 form.row input:not([type=file]) { flex: 1 1 160px; width: auto; min-width: 120px }
 form.row select { width: auto; flex: none }
-@media (max-width: 800px) { .steps { grid-template-columns: repeat(3, minmax(0,1fr)) } .pair { grid-template-columns: 1fr } .workshop { padding: 20px } }
+@media (max-width: 800px) { .steps { grid-template-columns: repeat(2, minmax(0,1fr)) } .pair { grid-template-columns: 1fr } .workshop { padding: 20px } }
 </style>

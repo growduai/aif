@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import PersonDetails from './PersonDetails.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { ArrowUpRight, Box, ChevronLeft, CirclePlus, FolderOpen, MessageCircle, Plus, Puzzle, Search, SlidersHorizontal, Upload, X } from 'lucide-vue-next'
-import { api, date, explain, portrait, type Home, type Person } from './api'
+import { api, request, date, explain, portrait, type Home, type Person } from './api'
 import Studio from './Studio.vue'
 import Capabilities from './Capabilities.vue'
 import mark from '../art/mark.svg'
@@ -33,7 +33,21 @@ function open(kind: keyof typeof titles, preset?: string[]) {
   provider.value = 'ollama'; defaults(); model.value = ''; error.value = ''
   mode.value = kind; modal.value?.showModal()
 }
-async function load() { home.value = await api<Home>('home') }
+const avatars=new Map<string,string>()
+onBeforeUnmount(()=>avatars.forEach(url=>URL.revokeObjectURL(url)))
+async function load() {
+  const data=await api<Home>('home')
+  await Promise.all(data.people.map(async person=>{
+    const key=person.completion?.avatar
+    if(!key)return
+    const path=`people/${person.person_id}/studio/logo/preview?candidate=${key}`
+    try{
+      if(!avatars.has(path))avatars.set(path,URL.createObjectURL(await (await request(path)).blob()))
+      person.avatar=avatars.get(path)
+    }catch{ /* A missing or disabled logo uses the local default. */ }
+  }))
+  home.value=data
+}
 onMounted(() => load().catch(e => error.value = explain(e)))
 function enter(id: string) { selected.value = id; page.value = ''; error.value = ''; filter.value = '' }
 async function submit() {
@@ -98,7 +112,7 @@ function sessions(id: string) { return home.value!.sessions.filter(c => c.person
         </div>
         <div class="grid">
           <button class="card" v-for="p in people" :key="p.person_id" @click="enter(p.person_id)">
-            <img :src="portrait(p.display_name)" alt="">
+            <img :src="p.avatar || portrait(p.display_name)" alt="">
             <div class="card-body"><h2>{{ p.display_name }} <ArrowUpRight/></h2>
               <p>{{ p.bio || '还没有填写简介' }}</p>
               <small v-if="p.completion"><i class="dot" :class="{ full: p.completion.done === p.completion.total }"></i> 基础构成 {{ p.completion.done }} / {{ p.completion.total }}{{ p.completion.next ? ' · 下一步 ' + p.completion.next : '' }}</small>

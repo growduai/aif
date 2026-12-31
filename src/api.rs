@@ -135,6 +135,14 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
                 .post(growth::upload)
                 .layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
         )
+        .route(
+            "/api/people/{id}/citations",
+            post(work::compare).layer(DefaultBodyLimit::max(6 * 1024 * 1024)),
+        )
+        .route(
+            "/api/people/{id}/citations/verify",
+            post(work::verify_sources),
+        )
         .route("/api/people/{id}/documents/search", post(growth::search))
         .route(
             "/api/people/{id}/memories",
@@ -252,6 +260,11 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
             post(tasks::return_note),
         )
         .route("/api/people/{id}/tasks/{tid}/revise", post(tasks::revise))
+        .route(
+            "/api/people/{id}/lesson-sources",
+            get(growth::lesson_sources),
+        )
+        .route("/api/people/{id}/tasks/lesson", post(tasks::lesson))
         .route("/api/people/{id}/tasks/check", post(tasks::check))
         .route("/api/people/{id}/tasks/status", post(tasks::publish_status))
         .route(
@@ -298,7 +311,7 @@ async fn local_only(State(host): State<String>, req: Request, next: Next) -> Res
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'".parse().unwrap());
+    headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'".parse().unwrap());
     response
 }
 
@@ -354,8 +367,8 @@ async fn completion(ws: &Workspace, p: &Person) -> Result<Value> {
     .await?;
     let steps = &studio["steps"];
     let voice = app::studio::valid_candidate(&ws.root, steps, "voice").await;
-    let image = app::studio::valid_candidate(&ws.root, steps, "portrait").await
-        && app::studio::valid_candidate(&ws.root, steps, "logo").await
+    let image = app::studio::valid_candidate(&ws.root, steps, "portrait").await;
+    let brand = app::studio::valid_candidate(&ws.root, steps, "logo").await
         && app::studio::valid_candidate(&ws.root, steps, "brand").await;
     let video = app::studio::valid_candidate(&ws.root, steps, "intro").await
         && app::studio::valid_candidate(&ws.root, steps, "outro").await;
@@ -364,6 +377,7 @@ async fn completion(ws: &Workspace, p: &Person) -> Result<Value> {
         ("人格", persona),
         ("声音", voice),
         ("图像", image),
+        ("品牌", brand),
         ("视频", video),
     ];
     let done = parts.iter().filter(|(_, d)| *d).count();
@@ -374,8 +388,10 @@ async fn completion(ws: &Workspace, p: &Person) -> Result<Value> {
         .unwrap_or("");
     let loaded = caps.iter().filter(|c| c.loaded).count();
     let external_loaded = caps.iter().filter(|c| c.loaded && c.external).count();
-    Ok(json!({"done": done, "total": parts.len(), "next": next,
-        "capabilities": {"loaded": loaded, "external_loaded": external_loaded}}))
+    Ok(
+        json!({"avatar":if brand {steps["logo"]["candidate"].as_str()}else{None},"done": done, "total": parts.len(), "next": next,
+        "capabilities": {"loaded": loaded, "external_loaded": external_loaded}}),
+    )
 }
 
 #[derive(Deserialize)]

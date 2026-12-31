@@ -2,8 +2,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, explain, type Model, type PersonCapability } from './api'
 import { ask, label, stamp, type Board, type Route } from './work'
+import Citations from './Citations.vue'
 import TaskDetail from './TaskDetail.vue'
-const task=ref('')
+const task=ref(''), reviewing=ref(false)
 const props=defineProps<{person:string;models:Model[];reload:()=>Promise<void>}>()
 const emit=defineEmits<{busy:[boolean];capabilities:[]}>()
 const base='people/'+props.person, url=base+'/work'
@@ -87,10 +88,12 @@ function act(action:string,extra:object={}){
 <template>
 <section class="pane work">
   <div class="row wrap"><h2>自主工作</h2><span class="spacer"></span><button @click="run(load)" :disabled="busy">刷新</button>
-    <button class="primary" :disabled="busy" @click="creating=!creating;error='';info=''">{{creating?'返回目标':'新建目标'}}</button></div>
+    <button :disabled="busy" @click="reviewing=!reviewing;creating=false;error='';info=''">{{reviewing?'返回工作':'引用复核'}}</button>
+    <button v-if="!reviewing" class="primary" :disabled="busy" @click="creating=!creating;error='';info=''">{{creating?'返回目标':'新建目标'}}</button></div>
   <p v-if="busy" role="status">正在处理，请稍候…</p>
   <p v-if="error" role="alert">{{ error }}</p><p v-if="info" role="status">{{info}}</p>
-  <fieldset :disabled="busy" v-if="board">
+  <Citations v-if="reviewing" :key="person" :person="person" :models="models" @busy="v=>{busy=v;emit('busy',v)}"/>
+  <fieldset :disabled="busy" v-else-if="board">
     <form v-if="creating" @submit.prevent="create">
       <label>工作目标<input required v-model.trim="objective" maxlength="1000" placeholder="希望交付什么？"></label>
       <label>输入原文<textarea required v-model="source" rows="5" maxlength="14000" placeholder="粘贴待处理的原文，保存在当前人物的工作区"></textarea></label>
@@ -124,6 +127,7 @@ function act(action:string,extra:object={}){
         <small>{{job.id}}</small>
         <p>{{label(job.status)}} · 行动 {{job.actions}} / {{job.spec.max_actions}} · 重试 {{job.retries}} / {{job.spec.max_retries}} · 已验收 {{job.cursor}} 步</p>
         <p v-if="job.reason" role="alert">{{job.reason}}</p>
+        <p v-if="job.spec.targets.every(t=>/^(stats\.|text\.(word_count|frequency)$)/.test(t.operation||''))" class="warning">此计划仅做文本统计。需要核对源码行号时，请选择「引用复核」。</p>
         <strong>交付条件</strong>
         <ol><li v-for="(t,i) in job.spec.targets" :key="i">{{t.operation||t.kind}} · {{t.input_from!=null?'使用第 '+(t.input_from+1)+' 项':'使用原文'}}
           <span v-if="t.fallback"> · 不足 {{t.fallback.below_bytes}} 字节时使用第 {{t.fallback.from+1}} 项</span>
@@ -165,7 +169,7 @@ function act(action:string,extra:object={}){
 </section>
 </template>
 <style scoped>
-.work{overflow-wrap:anywhere}.wrap{flex-wrap:wrap}.summary{justify-content:space-between;color:var(--green);padding:14px 0}
+.warning{background:#fff3d9;color:#785416;padding:12px;border-radius:10px}.work{overflow-wrap:anywhere}.wrap{flex-wrap:wrap}.summary{justify-content:space-between;color:var(--green);padding:14px 0}
 fieldset{border:0;padding:0;min-width:0}details{padding:12px 0;border-top:1px solid var(--line)}
 label,form,article{display:block;margin:16px 0}li{margin:9px 0}pre,[role=status]{white-space:pre-wrap}
 input[type=checkbox]{width:auto}small{margin:6px 0}summary{cursor:pointer}

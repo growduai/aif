@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { render } from './render'
 import { Upload, X } from 'lucide-vue-next'
 import { api, explain, request, stateLabel, type Account, type Artifact, type TaskDetail } from './api'
 
@@ -38,6 +39,9 @@ function startTask(){
 async function apply(path: string, payload: object, done: string) {
   await run(async () => { data.value = await (await request(`people/${props.person}/tasks/${props.task}/${path}`, payload)).json(); notice.value = done; mode.value = '' })
 }
+const reading=ref(''), media=ref(''), mediaKind=ref('')
+function closeMedia(){reading.value='';URL.revokeObjectURL(media.value);media.value=''}
+onBeforeUnmount(closeMedia)
 async function openArtifact(a: Artifact, download: boolean) {
   await run(async () => {
     const blob = await (await request(`people/${props.person}/tasks/${props.task}/artifacts/${a.step}/${a.index}`)).blob()
@@ -49,6 +53,17 @@ async function openArtifact(a: Artifact, download: boolean) {
           : r.state === 'draft' ? `草稿仍在后台：${r.title || r.media_id} · 账号 ${r.account || '未知'}。尚未群发。`
           : r.publishable ? `可以发布：${r.platform} 的检查项均已通过。` : `暂不能发布：${(r.blocking || []).join('、')}${r.effect === 'none' ? '。本次只做了检查，没有上传或发布。' : ''}`
       } catch { reportSummary.value = '' }
+      return
+    }
+    if(!download && a.path.endsWith('.md')){
+      closeMedia()
+      reading.value=render((await blob.text()).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/,''))
+      return
+    }
+    if(!download && ['video','pdf'].includes(a.kind)){
+      closeMedia()
+      mediaKind.value=a.kind
+      media.value=URL.createObjectURL(blob.slice(0,blob.size,a.kind==='video'?'video/mp4':'application/pdf'))
       return
     }
     const url = URL.createObjectURL(blob)
@@ -158,9 +173,13 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
       </ol>
       <template v-if="data.artifacts.length">
         <h4>产物</h4>
+        <div v-if="media||reading"><button @click="closeMedia">收起预览</button>
+          <article v-if="reading" class="markdown" style="max-height:65vh;overflow:auto" v-html="reading"></article>
+          <video v-else-if="mediaKind==='video'" :src="media" controls style="width:100%"></video>
+          <iframe v-else title="阅读文档" :src="media" style="width:100%;height:65vh"></iframe></div>
         <ul class="artifacts">
           <li v-for="a in data.artifacts" :key="a.step + a.index"><code>{{ a.kind }}</code><span :title="a.sha256">{{ a.path }}</span>
-            <button v-if="a.kind==='preview'" @click="openArtifact(a, false)">打开预览</button>
+            <button v-if="a.path.endsWith('.md') || ['preview','video','pdf'].includes(a.kind)" @click="openArtifact(a, false)">打开预览</button>
             <button v-else-if="a.kind==='check_report' || a.kind==='publish_receipt'" @click="openArtifact(a, false)">{{ report ? '重新查看' : '查看' }}</button>
             <button v-if="a.kind==='publish_receipt'" @click="queryPublishStatus(a)">查询草稿状态</button>
             <button v-else class="plain" @click="openArtifact(a, true)">下载</button>

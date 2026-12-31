@@ -12,7 +12,7 @@ use axum::{
 const MAX_IMPORT: usize = 64 * 1024 * 1024;
 
 fn role(s: &str) -> Result<&'static str> {
-    studio::STEPS
+    studio::ROLES
         .iter()
         .copied()
         .find(|r| *r == s)
@@ -79,7 +79,7 @@ async fn overview_inner(ws: &Workspace, id: &str) -> Result<Value> {
     .await?;
     let mut steps = serde_json::Map::new();
     let mut valid_count = 0;
-    for r in studio::STEPS {
+    for r in studio::ROLES {
         let valid = studio::valid_candidate(&ws.root, &d["steps"], r).await;
         let mut view = if d["steps"][r].is_null() {
             json!({"candidate": null, "hash": null, "confirmed": false, "valid": false})
@@ -87,7 +87,7 @@ async fn overview_inner(ws: &Workspace, id: &str) -> Result<Value> {
             candidate_view(&d["steps"][r])
         };
         view["valid"] = json!(valid);
-        if valid {
+        if valid && studio::STEPS.contains(&r) {
             valid_count += 1;
         }
         steps.insert(r.into(), view);
@@ -298,6 +298,17 @@ pub(super) async fn import(
             .ok_or_else(|| invalid("请选择素材环节。"))?,
     )?;
     let mut recipe = recipe;
+    if recipe.is_object() {
+        for (k, v) in [
+            ("provider", "local"),
+            ("model", "import"),
+            ("prompt", "本地上传"),
+        ] {
+            if recipe[k].as_str().is_none_or(|s| s.trim().is_empty()) {
+                recipe[k] = json!(v);
+            }
+        }
+    }
     recipe.as_object_mut().map(|o| o.remove("role"));
     let dir = tempfile::tempdir().map_err(io_error)?;
     let ext = match r {
@@ -366,7 +377,7 @@ pub(super) async fn generate(
     }
     let _guard = ws.lock()?;
     let p = ws.person(&id).await?;
-    app::capability::ensure_person_feature(&ws.pool, &id, "aip.studio").await?;
+    app::capability::ensure_person_feature(&ws.pool, &id, studio::feature(r)?).await?;
     let dir = tempfile::tempdir().map_err(io_error)?;
     let recipe = dir.path().join("recipe.json");
     tokio::fs::write(
