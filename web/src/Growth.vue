@@ -3,7 +3,7 @@ import { BookOpen, Brain, GraduationCap, Upload } from 'lucide-vue-next'
 import { computed, onMounted, ref, toRefs } from 'vue'
 import { api, date, explain } from './api'
 const props = defineProps<{person:string;draft:{content:string;goal:string;name:string}}>()
-const emit = defineEmits<{busy:[value:boolean]}>()
+const emit = defineEmits<{conversation:[id:string];busy:[value:boolean]}>()
 const base = 'people/' + props.person + '/'
 const sections = {documents:'知识库', memories:'长期记忆', growth:'学习记录'}
 const icons={documents:BookOpen,memories:Brain,growth:GraduationCap}
@@ -11,7 +11,7 @@ const hints={documents:'缺少资料，补充参考文档',memories:'反复纠�
 const memorySearch=ref('')
 const picker=ref<HTMLInputElement>()
 type Panel = keyof typeof sections
-type Entry = {content:string;category:string}
+type Entry = {content:string;category:string;source_refs?:{source?:string;revision?:number}[];scope?:{conversation?:string;project?:string;one_off?:boolean}}
 type Memories = {pending:(Entry & {candidate_id:string; created_at:string})[];active:(Entry & {memory_id:string})[]}
 const filteredMemories=computed(()=>memories.value.active.filter(m=>(m.content+' '+(labels[m.category]||m.category)).toLowerCase().includes(memorySearch.value.toLowerCase().trim())))
 const panel = defineModel<Panel>('panel',{default:'documents'})
@@ -82,7 +82,7 @@ function search(){
     notice.value = hits.value.length ? '显示前 '+hits.value.length+' 个匹配片段' : '没有匹配片段，请换一个关键词。'
   })
 }
-function decide(payload:Record<string,string>){
+function decide(payload:Record<string,string|boolean>){
   if(payload.action==='expire' && !window.confirm('停止在后续对话中使用这条记忆？历史记录仍会保留。')) return
   run(async ()=>{
     await api(base+'memories',payload)
@@ -122,7 +122,14 @@ function decide(payload:Record<string,string>){
       <h3>待确认 · {{ memories.pending.length }}</h3>
       <article v-for="m in memories.pending" :key="m.candidate_id">
         <small>{{ labels[m.category]||m.category }} · {{ date(m.created_at) }}</small>{{ m.content }}
-        <div class="row"><button v-if="m.category!=='rule'" @click="decide({action:'accept',candidate:m.candidate_id})">确认记住</button><small v-else>请通过学习评估流程确认规则</small><button @click="decide({action:'reject',candidate:m.candidate_id})">退回</button></div>
+        <div class="row"><template v-if="m.category!=='rule'">
+          <template v-if="m.source_refs?.[0]?.source==='task.review'">
+            <small>审核反馈 · 第 {{m.source_refs[0].revision}} 版</small>
+            <button class="primary" @click="decide({action:'accept',candidate:m.candidate_id,original_conversation:true})">仅原对话使用</button>
+            <button @click="decide({action:'accept',candidate:m.candidate_id})">该数字人通用</button>
+          </template>
+          <button v-else @click="decide({action:'accept',candidate:m.candidate_id})">确认记住</button>
+        </template><small v-else>请通过学习评估流程确认规则</small><button @click="decide({action:'reject',candidate:m.candidate_id})">退回</button></div>
       </article>
 
       </div>
@@ -140,7 +147,8 @@ function decide(payload:Record<string,string>){
       <small v-if="memories.active.length>=100">仅搜索当前显示的 100 条记忆。</small>
       <p v-if="!memories.active.length">确认后的事实和偏好会出现在这里。</p>
       <p v-else-if="!filteredMemories.length">没有匹配的记忆。<button @click="memorySearch=''">清除搜索</button></p>
-      <article v-for="m in filteredMemories" :key="m.memory_id"><small>{{ labels[m.category]||m.category }}</small>{{ m.content }}<button @click="decide({action:'expire',memory:m.memory_id})">停止使用</button></article>
+      <article v-for="m in filteredMemories" :key="m.memory_id"><small>{{ labels[m.category]||m.category }} · {{m.scope?.conversation?'仅原对话':m.scope?.one_off?'一次性':m.scope?.project||'该数字人通用'}}</small>
+      <button v-if="m.scope?.conversation" class="plain" @click="emit('conversation',m.scope.conversation)">查看原对话</button>{{ m.content }}<button @click="decide({action:'expire',memory:m.memory_id})">停止使用</button></article>
       </div>
     </template>
     <template v-else>

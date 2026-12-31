@@ -530,7 +530,7 @@ function download() {
       <WorkDesk @conversation="conversation" :inbox="inbox" :draft="assignment" :name="person.display_name" v-if="tab==='记录'" v-model:task="deskTask" :person="id" @go="openCard" @improve="improve" @busy="busy=$event"/>
       <Work :draft="assignment" v-if="tab==='目标'" :initial="goalId" @selected="goalId=$event" @improve="improve" :key="id" :person="id" :models="home.models" :reload="reload" @capabilities="navigate('能力')" @busy="busy=$event"/>
 
-      <Growth :draft="learningDraft" v-if="tab==='成长'" v-model:panel="learningPanel" :key="id" :person="id" @busy="busy=$event" />
+      <Growth @conversation="conversation" :draft="learningDraft" v-if="tab==='成长'" v-model:panel="learningPanel" :key="id" :person="id" @busy="busy=$event" />
       <Workshop @improve="improve" :initial-task="reviewTask" @opened="reviewTask=''" v-if="tab==='制作'" :person="person" :detail="detail" :reload="reload" @busy="busy = $event" />
       <Overview v-if="tab==='构成'" :person="person" :detail="detail" :reload="reload" @go="openCard" @busy="busy=$event" />
       <PersonCapabilities v-if="tab==='能力'" :person="id" :reload="reload" @busy="busy=$event" />

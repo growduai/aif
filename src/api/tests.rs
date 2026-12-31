@@ -1578,6 +1578,31 @@ async fn aie_flow() {
     let candidates = json_call(&app, &memories, Value::Null).await;
     assert_eq!(candidates["pending"][0]["content"], feedback);
     assert_eq!(candidates["active"], json!([]));
+    let decision = json!({"action":"accept","candidate":candidates["pending"][0]["candidate_id"],"original_conversation":true});
+    json_call(&app, &memories, decision).await;
+    let active = json_call(&app, &memories, Value::Null).await;
+    assert_eq!(active["active"][0]["scope"]["conversation"], cid);
+    for (conversation, expected) in [(Some(cid), 1), (Some("unrelated"), 0), (None, 0)] {
+        assert_eq!(
+            aip::services::memory::select_for_turn(&pool, person, None, conversation, feedback, 10)
+                .await
+                .unwrap()
+                .len(),
+            expected
+        );
+    }
+    json_call(
+        &app,
+        &memories,
+        json!({"action":"expire","memory":active["active"][0]["memory_id"]}),
+    )
+    .await;
+    assert!(
+        aip::services::memory::select_for_turn(&pool, person, None, Some(cid), feedback, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

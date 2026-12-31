@@ -86,11 +86,25 @@ pub(super) async fn memories(State(ws): State<Shared>, Path(id): Path<String>) -
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub(super) enum Decision {
-    FromReview { task: String, revision: i64 },
-    Propose { content: String, category: String },
-    Accept { candidate: String },
-    Reject { candidate: String },
-    Expire { memory: String },
+    FromReview {
+        task: String,
+        revision: i64,
+    },
+    Propose {
+        content: String,
+        category: String,
+    },
+    Accept {
+        candidate: String,
+        #[serde(default)]
+        original_conversation: bool,
+    },
+    Reject {
+        candidate: String,
+    },
+    Expire {
+        memory: String,
+    },
 }
 pub(super) async fn decide(
     State(ws): State<Shared>,
@@ -116,7 +130,10 @@ pub(super) async fn decide(
             )
             .await?;
         }
-        Decision::Accept { candidate } => {
+        Decision::Accept {
+            candidate,
+            original_conversation,
+        } => {
             if !memory::list_pending(&ws.pool, &id)
                 .await?
                 .iter()
@@ -124,7 +141,7 @@ pub(super) async fn decide(
             {
                 return Err(invalid("候选不可用，规则请通过学习评估流程处理。"));
             }
-            memory::accept(&ws.pool, &id, &candidate, None).await?;
+            memory::accept_scoped(&ws.pool, &id, &candidate, None, original_conversation).await?;
         }
         Decision::Reject { candidate } => {
             memory::reject(&ws.pool, &id, &candidate, "用户退回").await?
