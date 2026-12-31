@@ -1305,6 +1305,16 @@ async fn code_snapshot_and_project_isolation() {
     assert_eq!(json_call(&app, &url, file("read")).await["content"], "x=1");
     let snapshot = json_call(&app, &url, file("snapshot")).await;
     assert_eq!(snapshot["files"]["main.py"], saved["sha256"]);
+    assert_eq!(snapshot["reusable"], false);
+    let mut approve = file("approve_source");
+    approve["confirm"] = snapshot["snapshot"].clone();
+    call(
+        &app,
+        &url,
+        Some(approve.to_string().into_bytes()),
+        StatusCode::CONFLICT,
+    )
+    .await;
     let mut change = file("write");
     change["sha256"] = saved["sha256"].clone();
     change["content"] = json!("x=2");

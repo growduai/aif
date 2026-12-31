@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import ContentView from './ContentView.vue'
+
 import { onMounted, ref } from 'vue'
 import { api, explain, type Model } from './api'
 import { ask } from './work'
+const passed=ref(false), reusable=ref(false), sources=ref<string[]>([])
 const props=defineProps<{person:string;models:Model[];reload:()=>Promise<void>}>()
 const emit=defineEmits<{busy:[boolean]}>()
 const busy=ref(false),error=ref(''),info=ref(''),project=ref(''),path=ref(''),content=ref(''),hash=ref('')
@@ -48,15 +49,26 @@ async function save(){
   if(!files.value.includes(path.value))files.value.push(path.value)
   info.value='已保存'
 }
+function displaySnapshot(s:any){
+  snapshot.value=s.snapshot
+  sources.value=Object.keys(s.files)
+  reusable.value=s.reusable===true
+  passed.value=s.tests?.ok===true
+  report.value=s.tests?(passed.value?'测试通过':'测试未通过')+'\n'+s.tests.diagnostic:'此版本尚无测试记录'
+}
+async function mark(){
+  if(!reusable.value&&!confirm('已核对源码及测试结果，标记此版本供后续工作参考？不会安装或运行代码。'))return
+  displaySnapshot(await call(reusable.value?'withdraw_source':'approve_source',{project:project.value,confirm:snapshot.value}))
+}
 async function snap(){
   snapshot.value='';report.value=''
   const s=await call('snapshot',{project:project.value})
-  snapshot.value=s.snapshot;report.value=JSON.stringify(s.files,null,2)
+  displaySnapshot(s)
 }
 async function test(){
   if(!confirm('在隔离副本运行此快照中的 Python 代码和单元测试？仅运行你信任的代码。'))return
   const result=await call('test',{project:project.value,confirm:snapshot.value})
-  report.value=(result.tests.ok?'通过':'失败')+'\n'+result.tests.diagnostic
+  displaySnapshot(result)
 }
 async function generate(){
   const edit=['repair','revise'].includes(mode.value)
@@ -103,7 +115,14 @@ async function generate(){
       <h3>隔离测试</h3>
       <small>只包含已保存的 Python 文件。请先查看快照，再确认执行。</small>
       <div class="row wrap"><button @click="run(snap)">检查快照</button><button :disabled="!snapshot" @click="run(test)">确认并运行测试</button></div>
-      <small>{{snapshot}}</small><ContentView v-if="report" :text="report"/>
+      <template v-if="snapshot">
+        <p>{{sources.length}} 个 Python 文件 · {{reusable?'已确认可复用':'尚未确认复用'}}</p>
+        <ul><li v-for="file in sources" :key="file">{{file}}</li></ul>
+        <pre>{{report}}</pre>
+        <button v-if="passed" @click="run(mark)">{{reusable?'撤销复用标记':'确认此版本可复用'}}</button>
+        <small>重新测试后需再次确认。此标记只供源码参考。</small>
+        <details><summary>版本摘要</summary>{{snapshot}}</details>
+      </template>
     </template>
   </fieldset>
 </section>

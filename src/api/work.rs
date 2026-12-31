@@ -162,11 +162,35 @@ pub(super) async fn code(
     let _lease = app::runtime_lock::reserve(&ws.root, &id)?;
     app::capability::ensure_person_loaded(&ws.pool, &id, "aip.code").await?;
     let action = input["action"].as_str().unwrap_or("");
-    if matches!(action, "snapshot" | "test") {
+    if matches!(
+        action,
+        "snapshot" | "test" | "approve_source" | "withdraw_source"
+    ) {
         let project = input["project"]
             .as_str()
             .filter(|s| safe_id(s))
             .ok_or_else(|| invalid("项目名无效"))?;
+        if matches!(action, "approve_source" | "withdraw_source") {
+            let digest = input["confirm"]
+                .as_str()
+                .ok_or_else(|| invalid("请核对快照"))?;
+            return Ok(Json(
+                app::code::mark_reusable(
+                    &ws.root,
+                    &id,
+                    project,
+                    digest,
+                    action == "approve_source",
+                )
+                .await
+                .map_err(|e| match e {
+                    AipError::Conflict(_) => {
+                        Error(StatusCode::CONFLICT, "请重新检查快照并通过测试。".into())
+                    }
+                    e => e.into(),
+                })?,
+            ));
+        }
         let confirm = if action == "test" {
             Some(
                 input["confirm"]
