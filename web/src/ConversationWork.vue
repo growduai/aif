@@ -6,7 +6,7 @@ import {label} from './work'
 const props=defineProps<{person:string;cid:string;messages:Message[]}>()
 const emit=defineEmits<{go:[page:string,id:string];loaded:[];revise:[id:string,title:string,note:string]}>()
 type Item={id:string;seq:number|null;title:string;state:string;events:{event:string;state:string;at:string}[]}
-type Task=Item & {parent:string|null;goal:string|null;files:{name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
+type Task=Item & {display_state:string;parent:string|null;goal:string|null;files:{name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
 type Trace={tasks:Task[];goals:Item[];calls:{seq:number;tool:string;state:string;at:string}[]}
 const data=ref<Trace>(),error=ref('')
 const feedback=ref(''),saving=ref(false)
@@ -64,8 +64,8 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
     </article>
     <article v-for="t in data.tasks" :key="t.id">
       <small>{{parent(t)?'来自 · '+taskName(parent(t)||''):source(t)}}</small>
-      <b>{{taskName(t.title)}} · {{t.state==='ReviewRequired' && t.reviews.at(-1)?.status==='returned'?'已退回，等待修改':stateLabel(t.state)}}</b>
-      <div v-if="t.state==='ReviewRequired' && t.reviews.at(-1)?.status==='returned'" class="revision-note">
+      <b>{{taskName(t.title)}} · {{t.display_state==='Returned'?'已退回，等待修改':stateLabel(t.display_state)}}</b>
+      <div v-if="t.display_state==='Returned'" class="revision-note">
         <p>退回意见 · {{t.reviews.at(-1)?.note}}</p>
         <button @click="emit('revise',t.id,taskName(t.title),t.reviews.at(-1)?.note||'')">带入对话修改</button>
       </div>
@@ -76,7 +76,7 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
         </div>
       </details>
       <small v-if="t.files.length">产物 · {{t.files.map(f=>f.name||f.kind).join('、')}}</small>
-      <button @click="emit('go','记录',t.id)">{{t.state==='ReviewRequired' && t.reviews.at(-1)?.status==='returned'?'查看退回意见':t.state==='ReviewRequired'?'查看并审核':t.state==='Planned'?'查看待确认任务':'查看任务与产物'}}</button>
+      <button @click="emit('go','记录',t.id)">{{t.display_state==='Returned'?'查看退回意见':t.state==='ReviewRequired'?'查看并审核':t.state==='Planned'?'查看待确认任务':'查看任务与产物'}}</button>
     </article>
   </section>
 </template>

@@ -219,7 +219,7 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
 
 <template>
   <section class="task" aria-label="任务详情">
-    <div class="row"><h3>{{ taskName(data?.task.title || '任务详情') }}</h3><small v-if="data">{{data.review?.status==='returned'?'已退回，等待修改':stateLabel(state)}}</small>
+    <div class="row"><h3>{{ taskName(data?.task.title || '任务详情') }}</h3><small v-if="data">{{stateLabel(data.display_state)}}</small>
       <span class="spacer"></span><button v-if="data?.conversation" :disabled="busy" @click="emit('conversation',data.conversation)">回到发起对话</button><button class="plain" :disabled="busy" @click="emit('close')"><X/> 收起</button></div>
     <p v-if="!data && !error">正在读取…</p>
     <div role="alert" v-if="error">{{error}} <button :disabled="busy" @click="run(reloadTask,'已读取最新状态，请重新核对内容。')">重新加载任务</button></div>

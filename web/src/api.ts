@@ -32,7 +32,7 @@ export interface TrialResult {
   trial: string; sample_input: { path: string; sha256: string }; response: { ok: boolean; artifacts: { kind: string; path: string; sha256: string }[]; error: { code: string; message: string } | null } | null
   error: { code: string; message: string } | null
 }
-export const stateLabel = (s: string) => ({ Planned:'待确认', Running: '进行中', Paused: '已暂停', NeedsHuman: '待人工处理', ReviewRequired: '待审核', Completed: '已完成', Failed: '失败', Cancelled: '已取消' } as Record<string,string>)[s] || s
+export const stateLabel = (s: string) => ({ Returned:'已退回',Planned:'待确认', Running: '进行中', Paused: '已暂停', NeedsHuman: '待人工处理', ReviewRequired: '待审核', Completed: '已完成', Failed: '失败', Cancelled: '已取消' } as Record<string,string>)[s] || s
 export interface Operation {
   capability: string; operation: string; title: string; description: string; input_kinds: string[]; platforms: string[]
   external: string; review: boolean; installed: boolean; ready: boolean
@@ -44,7 +44,7 @@ export interface PersonCapability {
 export interface Account { platform: string; id: string; appid: string; note: string; updated_at: string }
 export interface Artifact { step: string; index: number; kind: string; path: string; sha256: string }
 export interface TaskDetail {
-  verified:boolean|null
+  display_state:string;verified:boolean|null
   conversation?:string|null
   speech?:{brand?:string;assets?:Record<string,string>;characters?:number;error?:string;provider:string;voice_id:string;model:string;digest:string;lines:string[]}|null
   task: { task_id: string; title: string; goal: string; state: string; stop_reason: string | null

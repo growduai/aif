@@ -51,56 +51,28 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
     } else {
         None
     };
-    let review_status = review.as_ref().and_then(|r| r["status"].as_str());
-    let mut actions = vec![];
-    match state {
-        "Planned" => actions.push("start"),
-        "Running" => actions.extend(["pause", "recover"]),
-        "ReviewRequired" => match review_status {
-            Some("pending") => actions.extend(["accept", "return"]),
-            Some("returned")
-                if !review
-                    .as_ref()
-                    .is_some_and(|r| r["artifact_kind"] == "interactive_source") =>
-            {
-                actions.push("revise")
-            }
-            // 没有口播稿的审核步骤直接接受
-            None => actions.push("accept"),
-            _ => {}
-        },
-        "Paused" => actions.push("resume"),
-        _ => {}
-    }
-    if matches!(state, "NeedsHuman" | "ReviewRequired")
-        && info
-            .steps
-            .iter()
-            .any(|s| matches!(s.status.as_str(), "pending" | "running" | "done"))
-    {
-        actions.push("resolve");
-    }
-    if !matches!(state, "Completed" | "Cancelled" | "Failed") {
-        actions.push("cancel");
-    }
     let mut verified = None;
     if matches!(state, "Completed" | "ReviewRequired") {
         verified = Some(app::task::check_delivery(&ws.pool, id, tid).await.is_ok());
-        if verified == Some(false) {
-            actions.retain(|a| *a != "accept");
-        }
     }
     let mut speech = Value::Null;
     if let Some(snapshot) = review.as_ref().filter(|_| verified == Some(true)) {
         match app::narrated::preview(&ws.pool, &ws.root, id, snapshot).await {
             Ok(Some(summary)) => {
                 speech = summary;
-                actions.push("narrate");
             }
             Ok(None) => {}
             Err(e) => speech = json!({"error":usage_error(e).1}),
         }
     }
+    let actions = app::work_view::actions(
+        &info,
+        review.as_ref(),
+        verified,
+        speech.get("digest").is_some(),
+    );
+    let display_state =
+        app::work_view::display_state(state, review.as_ref().and_then(|r| r["status"].as_str()));
     let mut artifacts = vec![];
     for step in &info.steps {
         if let Some(list) = step.output_refs.get("artifacts").and_then(Value::as_array) {
@@ -110,7 +82,7 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
         }
     }
     Ok(
-        json!({"verified":verified,"conversation":app::work_thread::task_conversation(&ws.pool,id,tid).await?, "task": info, "speech":speech, "review": review, "actions": actions, "artifacts": artifacts}),
+        json!({"display_state":display_state,"verified":verified,"conversation":app::work_thread::task_conversation(&ws.pool,id,tid).await?, "task": info, "speech":speech, "review": review, "actions": actions, "artifacts": artifacts}),
     )
     // resolvable 不单独下发：页面按 task.steps 的 status 判断哪些步骤可回填。
 }

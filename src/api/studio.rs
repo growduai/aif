@@ -1,7 +1,7 @@
 //! 素材工作室：镜像 CLI wizard 对 `app::studio` 的调用，不在 Web 层另造流程。
 //! 候选内容只按对象哈希读取，不接受浏览器给出的路径。
 use super::*;
-use aip::app::{production, providers, studio, task};
+use aip::app::{production, providers, studio};
 use axum::{
     body::Bytes,
     extract::{Multipart, Query},
@@ -364,33 +364,7 @@ pub(super) async fn productions(State(ws): State<Shared>, Path(id): Path<String>
 }
 pub(super) async fn tasks(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
     ws.person(&id).await?;
-    let times: Vec<(String, String,Option<String>,Option<String>)> =
-        sqlx::query_as("SELECT t.task_id,t.created_at,
-        (SELECT status FROM reviews r WHERE r.task_id=t.task_id ORDER BY revision DESC LIMIT 1),
-        c.conversation_id FROM tasks t LEFT JOIN conversation_work w ON w.task_id=t.task_id
-        LEFT JOIN conversations c ON c.conversation_id=w.conversation_id AND c.person_id=t.person_id AND c.status='active'
-        WHERE t.person_id=?")
-            .bind(&id)
-            .fetch_all(&ws.pool)
-            .await
-            .map_err(AipError::Db)?;
-    let times: std::collections::HashMap<_, _> = times
-        .into_iter()
-        .map(|(id, at, status, cid)| (id, (at, status, cid)))
-        .collect();
-    let rows: Vec<_> = task::list(&ws.pool, Some(&id))
-        .await?
-        .into_iter()
-        .map(|t| {
-            let mut row = json!(t);
-            if let Some((at, status, cid)) = times.get(&t.task_id) {
-                row["created_at"] = json!(at);
-                row["review_status"] = json!(status);
-                row["conversation"] = json!(cid);
-            }
-            row
-        })
-        .collect();
+    let rows = app::work_view::list(&ws.pool, &id).await?;
     Ok(Json(json!(rows)))
 }
 

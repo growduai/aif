@@ -9,7 +9,7 @@ import TaskView from './TaskDetail.vue'
 const props=defineProps<{person:string;name:string;draft:AssignmentDraft;inbox:{filter:string;query:string;limit:number}}>()
 const emit=defineEmits<{conversation:[id:string];go:[page:string,key?:string];busy:[boolean];improve:[page:string,id:string,title:string]}>()
 const task=defineModel<string>('task',{required:true})
-type Row=Pick<TaskDetail['task'],'task_id'|'title'|'state'> & {created_at?:string;review_status?:string;conversation?:string}
+type Row=Pick<TaskDetail['task'],'task_id'|'title'|'state'> & {created_at?:string;display_state:string;conversation?:string}
 function start(page:string){
   emit('go',page,page==='目标'?'new':undefined)
 }
@@ -18,7 +18,7 @@ const base='people/'+props.person
 const rows=ref<Row[]>([]),board=ref<Board>(),error=ref(''),loading=ref(false)
 const filters=['全部','待确认','待审核','已退回','需处理','进行中','已完成']
 const {filter,query,limit}=toRefs(props.inbox)
-function returned(row:Row){return row.state==='ReviewRequired'&&row.review_status==='returned'}
+function returned(row:Row){return row.display_state==='Returned'}
 function group(row:Row){
   if(returned(row))return '已退回'
   return ['Failed','Paused','NeedsHuman'].includes(row.state)?'需处理':stateLabel(row.state)
@@ -87,7 +87,7 @@ onBeforeUnmount(()=>window.clearInterval(timer))
           <button class="entry" @click="task=r.task_id">
             <span class="glyph" :class="rank(r)===1?'rose':rank(r)===0?'orange':'blue'"><ClipboardCheck v-if="rank(r)===0"/><CircleAlert v-else-if="rank(r)===1"/><FileText v-else/></span>
             <span class="name">{{taskName(r.title)||'未命名任务'}}<small>{{stamp(r)}}</small></span>
-            <span class="status" :class="'s'+rank(r)">{{returned(r)?'已退回':stateLabel(r.state)}}</span><ChevronRight/>
+            <span class="status" :class="'s'+rank(r)">{{stateLabel(r.display_state)}}</span><ChevronRight/>
           </button>
           <button v-if="r.conversation" class="plain origin-link" @click="emit('conversation',r.conversation)">回到对话</button>
           </div>

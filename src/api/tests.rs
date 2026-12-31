@@ -1479,6 +1479,14 @@ async fn aie_flow() {
         .find(|v| v["task_id"] == proposed["task_id"])
         .unwrap();
     assert_eq!(item["review_status"], "returned");
+    assert_eq!(item["display_state"], "Returned");
+    assert_eq!(trace["tasks"][0]["display_state"], item["display_state"]);
+    let returned = json_call(&app, &uri, Value::Null).await;
+    assert_eq!(returned["display_state"], item["display_state"]);
+    assert!(!returned["actions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("accept")));
     assert_eq!(item["conversation"], cid);
     let home = json_call(&app, "/api/home", Value::Null).await;
     assert_eq!(

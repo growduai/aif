@@ -13,16 +13,16 @@ const icons:Record<string,typeof Blocks>={voice:AudioLines,image:Image,brand:Bad
 const icon=(c:PersonCapability)=>c.external?Puzzle:icons[c.id.slice(4)]||Blocks
 const blocked=(c:PersonCapability)=>c.external&&(!c.enabled||c.issues.length>0)
 function matchesFilter(c:PersonCapability,key:string){
-  if(key==='可使用')return c.loaded&&!blocked(c)
+  if(key==='可使用')return c.ready
   if(key==='需要配置')return blocked(c)
-  if(key==='未加载')return !c.loaded&&!blocked(c)
+  if(key==='未加载')return !c.ready
   return key==='全部'||c.external
 }
 const visible=computed(()=>(rows.value||[]).filter(c=>{
   const matches=[c.id,c.title,c.description,...c.operations].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())
   return matches && matchesFilter(c,filter.value)
 }))
-const count=computed(()=>rows.value?.filter(c=>c.loaded&&!blocked(c)).length||0)
+const count=computed(()=>rows.value?.filter(c=>c.ready).length||0)
 function open(c: PersonCapability) { openId.value = openId.value === c.id ? '' : c.id }
 async function load() { rows.value = await api<PersonCapability[]>(`people/${props.person}/capabilities`) }
 onMounted(() => run(load))
@@ -68,7 +68,7 @@ function toggle(c: PersonCapability) {
           <p>{{c.description || c.operations.join(' · ') || '暂无说明'}}</p>
           <small v-if="blocked(c)" class="issue">{{c.issues.join('；')||'请先在扩展管理中启用'}}</small>
           <div class="row">
-            <span class="pill" :class="blocked(c)?'warn':c.loaded?'ok':''">{{blocked(c)?'需要配置':c.loaded?'可使用':'未加载'}}</span>
+            <span class="pill" :class="blocked(c)?'warn':c.ready?'ok':''">{{c.ready?'可使用':blocked(c)?'需要配置':c.loaded?'暂不可用':'未加载'}}</span>
             <span class="spacer"/>
             <button class="plain" :aria-expanded="openId===c.id" @click="open(c)">{{openId===c.id?'收起':'查看详情'}}<ChevronDown/></button>
           </div>
