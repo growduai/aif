@@ -1416,10 +1416,11 @@ async fn aie_flow() {
         .await
         .is_err());
     let doc = std::fs::read_to_string("../aie/examples/narrated.json").unwrap();
-    let proposed = execute("capability.propose", &proposal(&doc), &ctx)
-        .await
-        .unwrap()
-        .result;
+    let proposed =
+        app::work_thread::manual(None, execute("capability.propose", &proposal(&doc), &ctx))
+            .await
+            .unwrap()
+            .result;
     let uri = format!("{base}/tasks/{}", proposed["task_id"].as_str().unwrap());
     assert_eq!(
         json_call(&app, &uri, Value::Null).await["task"]["state"],
@@ -1445,6 +1446,24 @@ async fn aie_flow() {
         json_call(&app, &uri, Value::Null).await["review"]["status"],
         "pending"
     );
+    let cid = preview["conversation"].as_str().unwrap();
+    let history = format!("{base}/conversations/{cid}/work");
+    let feedback = "讲解时先给出直观例子";
+    json_call(&app, &format!("{uri}/return"), json!({"note":feedback})).await;
+    let trace = json_call(&app, &history, Value::Null).await;
+    let review = &trace["tasks"][0]["reviews"][0];
+    assert_eq!(review["note"], feedback);
+    assert_eq!(review["status"], "returned");
+    let memories = format!("{base}/memories");
+    json_call(
+        &app,
+        &memories,
+        json!({"action":"from_review","task":proposed["task_id"],"revision":review["revision"]}),
+    )
+    .await;
+    let candidates = json_call(&app, &memories, Value::Null).await;
+    assert_eq!(candidates["pending"][0]["content"], feedback);
+    assert_eq!(candidates["active"], json!([]));
 }
 
 #[test]
