@@ -1777,3 +1777,85 @@ async fn install_verified_text_prototype() {
     app::capability::uninstall(&pool, id).await.unwrap();
     assert_eq!(json_call(&app, &url, install).await["enabled"], false);
 }
+
+#[tokio::test]
+async fn git_source_scope_and_sync() {
+    let (root, app) = setup().await;
+    let a = person(&app).await;
+    let b = person(&app).await;
+    let url = format!("{a}/sources");
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git")
+            .current_dir(repo.path())
+            .args([
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false"
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success())
+    };
+    git(&["init"]);
+    std::fs::write(repo.path().join("article.md"), "localOnly").unwrap();
+    std::fs::write(repo.path().join("page.c"), "firstSymbol").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "base"]);
+    for (path, share) in [("article.md", false), ("page.c", true)] {
+        json_call(
+            &app,
+            &url,
+            json!({"action":"bind","repo":repo.path(),"path":path,"share":share}),
+        )
+        .await;
+    }
+    let pool = app::open_workspace(root.path()).await.unwrap();
+    let pid = a.rsplit('/').next().unwrap();
+    assert!(app::document::search(&pool, pid, "localOnly", 3)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        json_call(
+            &app,
+            &format!("{a}/documents/search"),
+            json!({"query":"localOnly"})
+        )
+        .await
+        .as_array()
+        .unwrap()
+        .len(),
+        1
+    );
+    assert!(json_call(&app, &format!("{b}/sources"), Value::Null)
+        .await
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let items = json_call(&app, &url, Value::Null).await;
+    let id = &items[1]["id"];
+    let sync = json!({"action":"sync","id":id});
+    std::fs::write(repo.path().join("page.c"), "secondSymbol").unwrap();
+    assert_eq!(json_call(&app, &url, sync.clone()).await[1]["revision"], 1);
+    git(&["commit", "-am", "update"]);
+    assert_eq!(json_call(&app, &url, sync.clone()).await[1]["revision"], 2);
+    assert_eq!(json_call(&app, &url, sync).await[1]["revision"], 2);
+    assert_eq!(
+        app::document::search(&pool, pid, "secondSymbol", 3)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    json_call(&app, &url, json!({"action":"revoke","id":id})).await;
+    assert!(app::document::search(&pool, pid, "secondSymbol", 3)
+        .await
+        .unwrap()
+        .is_empty());
+}

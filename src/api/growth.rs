@@ -26,7 +26,7 @@ pub(super) async fn search(
         return Err(invalid("请去掉英文双引号。"));
     }
     Ok(Json(json!(
-        document::search(&ws.pool, &id, query, 20).await?
+        document::search_with_sources(&ws.pool, &id, query, 20, true).await?
     )))
 }
 
@@ -317,4 +317,41 @@ pub(super) async fn lesson_sources(State(ws): State<Shared>, Path(id): Path<Stri
         list.push(item);
     }
     Ok(Json(json!(list)))
+}
+
+pub(super) async fn sources(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
+    check(&ws, &id, "aip.document").await?;
+    Ok(Json(json!(app::sources::list(&ws.pool, &id).await?)))
+}
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub(super) enum SourceAction {
+    Bind {
+        repo: String,
+        path: String,
+        #[serde(default)]
+        share: bool,
+    },
+    Sync {
+        id: String,
+    },
+    Revoke {
+        id: String,
+    },
+}
+pub(super) async fn change_source(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<SourceAction>,
+) -> Data {
+    let _guard = ws.lock()?;
+    check(&ws, &id, "aip.document").await?;
+    match input {
+        SourceAction::Bind { repo, path, share } => {
+            app::sources::bind(&ws.pool, &id, repo.trim(), path.trim(), share).await?
+        }
+        SourceAction::Sync { id: key } => app::sources::update(&ws.pool, &id, &key, false).await?,
+        SourceAction::Revoke { id: key } => app::sources::update(&ws.pool, &id, &key, true).await?,
+    }
+    Ok(Json(json!(app::sources::list(&ws.pool, &id).await?)))
 }

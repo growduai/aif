@@ -29,10 +29,21 @@ async function run(fn:()=>Promise<void>) {
   try { await fn() } catch(e) { error.value = explain(e) }
   finally { busy.value = false; emit('busy',false) }
 }
+type Source={id:string;repo:string;path:string;revision:number;head:string;share:number}
+const sources=ref<Source[]>([]),repo=ref(''),sourcePath=ref(''),share=ref(false)
+function changeSource(action:string,id?:string){
+  if(action==='revoke'&&!confirm('移除本地缓存并停止后续检索？已有会话记录将保留。'))return
+  run(async()=>{
+    sources.value=await api<Source[]>(base+'sources',action==='bind'?{action,repo:repo.value,path:sourcePath.value,share:share.value}:{action,id})
+    hits.value=[]
+    if(action==='bind'){sourcePath.value='';share.value=false}
+    notice.value=action==='sync'?'已核对当前提交':action==='bind'?'来源已添加':'已停止检索该来源'
+  })
+}
 function open(key:Panel) {
   panel.value = key
   run(async ()=>{
-    if(key==='documents') docs.value = await api(base+key)
+    if(key==='documents'){docs.value=await api(base+key);sources.value=await api(base+'sources')}
     if(key==='memories') memories.value = await api(base+key)
     if(key==='growth') {
       history.value = await api(base+key)
@@ -112,7 +123,22 @@ function decide(payload:Record<string,string|boolean>){
         <form class="row" @submit.prevent="search"><input aria-label="搜索知识库" v-model.trim="query" placeholder="输入关键词查找原文" maxlength="200" @input="hits=[];notice=''"><button :disabled="!query">搜索</button></form>
       </div>
       <div class="surface">
-      <p v-if="!docs.length&&!busy">还没有资料。可先导入一篇审核过的文章。</p>
+      <h3>持续学习来源 · {{sources.length}}</h3>
+      <details><summary>添加本地 Git 文件</summary>
+        <form class="flow" @submit.prevent="changeSource('bind')">
+          <label>本地仓库绝对路径<input required v-model.trim="repo" placeholder="/path/to/repository"></label>
+          <label>仓库内文件<input required v-model.trim="sourcePath" placeholder="src/backend/example.c"></label>
+          <small>只读取当前提交中的单个 md、txt、c、h 或 rs 文件，限 1 MiB。点击同步才会更新。</small>
+          <label><input type="checkbox" v-model="share">允许向对话与研究模型发送命中片段及相对路径</label>
+          <button :disabled="busy">添加来源</button>
+        </form>
+      </details>
+      <article v-for="s in sources" :key="s.id" style="overflow-wrap:anywhere">
+        <b>{{s.path}}</b><small>{{s.repo}} · 版本 {{s.revision}} · {{s.head.slice(0,12)}} · {{s.share?'允许模型检索':'仅本地搜索'}}</small>
+        <button :disabled="busy" @click="changeSource('sync',s.id)">同步</button>
+        <button :disabled="busy" @click="changeSource('revoke',s.id)">移除来源</button>
+      </article>
+      <p v-if="!docs.length&&!sources.length&&!busy">还没有资料。可先导入一篇审核过的文章。</p>
       <article v-for="h in hits" :key="h.source_id+h.chunk_id"><small>{{ docs.find(d=>d.document_id===h.source_id)?.rel_path || h.source_id }} · {{ h.heading_path }}</small>{{ h.text }}</article>
       <details v-if="docs.length" open><summary>文档列表</summary><article v-for="d in docs" :key="d.document_id">{{ d.rel_path }} · 版本 {{ d.current_revision }}</article></details>
       </div>
