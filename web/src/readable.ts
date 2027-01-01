@@ -7,6 +7,8 @@ export function readable(key:string){
 export function taskName(title:string){
  const stage=title.match(/^([a-f0-9]{64}\.md) (script|storyboard|render)$/)
  if(stage)return stage[2]==='script'?'口播稿':stage[2]==='storyboard'?'视频分镜':'讲解视频'
+ const suffix=title.match(/^(.+) (script|storyboard|render)$/)
+ if(suffix)return suffix[1]+' · '+(suffix[2]==='script'?'口播稿':suffix[2]==='storyboard'?'视频分镜':'讲解视频')
  return title.replace(/^待确认扩展 · (.+) \/ (.+)$/,(_,provider,op)=>readable(op)+' · '+provider)
  .replace(/^修订 · (.+) · \/title$/,'修改作品标题 · $1')
 }

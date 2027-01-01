@@ -122,3 +122,5 @@ Auto 讲解制作中断后，重新打开原互动任务。若原方案仍匹配
 离线组合回归可在相邻仓库有 AIE 源码且已安装 Node.js 20+ 时运行 `cargo test combined_aie_chat_review_restart -- --ignored`。测试以固定模型响应驱动 AIP，再通过 AIF 接口执行真实 AIE、审核、重启和下载，并核对缺少渲染能力的暂停原因。
 
 本地缓存回放测试 `cached_aie_video_delivery` 通过 AIF_REPLAY_SOURCE 指定已关闭、可信且保留九段配音缓存的 growdu 工作区。需要原有 AIE 和 experiment 安装路径、Node.js、Python、FFmpeg、ffprobe。测试在临时副本禁用新增外部调用，使用固定模型回复，检查审核后的 MP4、音视频轨、HTML 下载与重启后交付状态。可选 AIF_REPLAY_EXPORT 指向尚不存在的本地导出目录。
+
+历史对话优先展示待处理任务和可播放的成片。多个视频按时间切换，点击播放后加载对应文件。「详情与下载」进入原任务，展开「工作过程」可追溯各阶段和审核记录。

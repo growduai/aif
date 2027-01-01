@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import {taskName,readable} from './readable'
-import {onMounted,onUnmounted,ref} from 'vue'
-import {api,date,explain,stateLabel,type Message,type TaskDetail} from './api'
+import {Play, Film, ArrowUpRight, ListChecks} from 'lucide-vue-next'
+import {computed,nextTick,onMounted,onUnmounted,ref} from 'vue'
+import {request,api,date,explain,stateLabel,type Message,type TaskDetail} from './api'
 import {label} from './work'
 const props=defineProps<{person:string;cid:string;messages:Message[]}>()
 const emit=defineEmits<{go:[page:string,id:string];loaded:[];investigate:[question:string,terms:string[]];check:[task:string,title:string,revision:number,sha256:string];revise:[id:string,title:string,note:string]}>()
 type Item={id:string;seq:number|null;title:string;state:string;events:{event:string;state:string;at:string}[]}
-type Task=Item & {at:string;origin:{kind:string|null;version:string|null;goal_revision:number|null;model:string|null;profile:string|null};display_state:string;parent:string|null;goal:string|null;files:{name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
+type Task=Item & {at:string;origin:{kind:string|null;version:string|null;goal_revision:number|null;model:string|null;profile:string|null};display_state:string;parent:string|null;goal:string|null;files:{step:string;index:number;name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
 type Progress={question:string;steps:{query:string;hits:number}[]}
 const missing=(p:Progress)=>p.steps.filter(s=>!s.hits).map(s=>s.query)
 type Plan={turn:number;expected:string[];source_recorded:number;proposal_task:string|null;proposal_state:string|null;proposal_review:string|null;video_delivery_recorded:number}
@@ -49,8 +50,9 @@ async function load(){
   try{
     const next=await api<Trace>('people/'+props.person+'/conversations/'+props.cid+'/work')
     if(!active)return
-    if(!data.value)emit('loaded')
+    const first=!data.value
     data.value=next
+    if(first)await nextTick(()=>emit('loaded'))
     error.value=''
   }catch(e){error.value=explain(e)}
   finally{loading=false}
@@ -71,11 +73,53 @@ function parent(t:Task){
 const sources:Record<string,string>={conversation:'对话需求',manual:'独立工作',reply:'从回复创建',task:'任务派生',goal:'目标派发'}
 const names:Record<string,string>={'production.create':'制作视频',snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.gap':'说明能力缺口','capability.list':'查询能力','capability.propose':'提交扩展提案','capability.revise':'提交修订提案','knowledge.propose':'提交判断候选','knowledge.search':'检索知识','knowledge.investigate':'补查依据','draft.create':'创建文档草稿','document.read_revision':'读取文档版本'}
 const name=(s:string)=>names[s]||readable(stateLabel(s))
+
+const films=computed(()=>data.value?.tasks.filter(t=>t.state==='Completed' && t.files.some(f=>f.kind==='video')).reverse()||[])
+const pending=computed(()=>data.value?.tasks.filter(t=>['ReviewRequired','NeedsHuman','Planned','Failed','Paused'].includes(t.state)).reverse()||[])
+const selected=ref(''),url=ref(''),playing=ref(false),failure=ref('')
+const film=computed(()=>films.value.find(t=>t.id===selected.value)||films.value[0])
+function closePlayer(){
+  if(url.value)URL.revokeObjectURL(url.value)
+  url.value='';failure.value=''
+}
+onUnmounted(closePlayer)
+async function play(t:Task){
+  if(playing.value)return
+  selected.value=t.id
+  closePlayer()
+  playing.value=true
+  try{
+    const file=t.files.find(f=>f.kind==='video')!
+    const blob=await (await request('people/'+props.person+'/tasks/'+t.id+'/artifacts/'+file.step+'/'+file.index)).blob()
+    if(active)url.value=URL.createObjectURL(blob.slice(0,blob.size,'video/mp4'))
+  }catch(e){failure.value=explain(e)}
+  finally{playing.value=false}
+}
 </script>
 <template>
   <button v-if="error" @click="load">{{error}} · 重试加载工作记录</button>
   <section class="trace" v-if="data&&(data.tasks.length||data.calls.length||data.goals.length)" aria-label="本次对话的工作">
-    <strong>本次对话的工作</strong>
+    <div class="todo" v-for="item in pending" :key="item.id">
+      <div><small>{{stateLabel(item.display_state)}}</small><br><b>{{taskName(item.title)}}</b></div>
+      <button @click="emit('go','记录',item.id)">{{item.state==='ReviewRequired'?'查看并审核':'处理任务'}} <ArrowUpRight :size="16"/></button>
+    </div>
+    <section v-if="film" class="result">
+      <div class="film-row">
+        <span class="icon"><Film :size="23"/></span>
+        <div class="film-title"><small>{{film.id===films[0].id?'最新成片':'历史成片'}} · {{date(film.at)}}</small>
+        <strong>{{taskName(film.title).replace(/ · 讲解视频$/,'')}}</strong></div>
+        <button v-if="!url" class="primary" :disabled="playing" @click="play(film)"><Play :size="16" fill="currentColor"/>{{playing?'加载中…':'播放成片'}}</button>
+        <button v-else @click="closePlayer">收起视频</button>
+      </div>
+      <video v-if="url" :src="url" controls autoplay playsinline @error="failure='无法播放，请在详情中下载。'" @loadedmetadata="emit('loaded')"/>
+      <p v-if="failure" role="alert">{{failure}}</p>
+      <div class="film-foot">
+        <select v-if="films.length>1" aria-label="选择会话成片" :disabled="playing" :value="film.id" @change="closePlayer();selected=($event.target as HTMLSelectElement).value">
+          <option v-for="(v,i) in films" :key="v.id" :value="v.id">第 {{films.length-i}} 条 · {{date(v.at)}}{{i===0?" · 最新":""}}</option>
+        </select>
+        <button @click="emit('go','记录',film.id)">详情与下载 <ArrowUpRight :size="16"/></button>
+      </div>
+    </section>
     <article v-for="plan in data.plans?.filter(p=>p.expected.includes('interactive_html'))" :key="'plan'+plan.turn">
       <small>{{source({seq:plan.turn})}}</small>
       <b>文章 · {{plan.source_recorded?'已保存':'未找到原稿'}}</b>
@@ -94,6 +138,8 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
         <button v-if="missing(call.progress).length" @click="emit('investigate',call.progress.question,missing(call.progress))">继续补查未命中项</button>
       </article>
     </template>
+    <details class="history" :open="!film && !pending.length">
+      <summary><ListChecks :size="18"/>工作过程 · {{data.tasks.length}} 项任务</summary>
     <details v-if="data.calls.length"><summary>工具调用 · {{data.calls.length}}</summary>
       <div v-for="(c,i) in data.calls" :key="i">{{date(c.at)}} · {{name(c.tool)}} · {{name(c.state)}}</div>
     </details>
@@ -132,6 +178,7 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
       <small v-if="t.files.length">产物 · {{t.files.map(f=>f.name||f.kind).join('、')}}</small>
       <button @click="emit('go','记录',t.id)">{{t.state==='Completed' && t.files.some(f=>f.kind==='video')?'查看成片':t.display_state==='Returned'?'查看退回意见':t.state==='ReviewRequired'?'查看并审核':t.state==='Planned'?'查看待确认任务':'查看任务与产物'}}</button>
     </article>
+    </details>
   </section>
 </template>
 <style scoped>
@@ -142,4 +189,20 @@ summary,small{opacity:.8;line-height:1.6}
 summary{cursor:pointer}
 button{justify-self:start}
 details div{font-size:13px;padding:5px 10px;border-left:2px solid #699d9266}
+.result{border:1px solid #94bfb3;border-radius:20px;background:linear-gradient(125deg,#edf9f3,#f7fbfc);padding:20px;box-shadow:0 5px 14px #15473c09;color:#173e37}
+.film-row,.film-foot,.todo{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.film-title{flex:1;min-width:130px}
+.film-title strong{display:block;font-size:1.18rem}
+.icon{background:#d4efe3;display:grid;place-items:center;width:48px;height:48px;border-radius:15px;color:#116957}
+.film-foot{margin-top:16px;padding-top:12px;border-top:1px solid #add2c585;justify-content:space-between}
+.film-foot select{width:min(100%,330px);font-size:.93rem;padding:7px;border-radius:10px;background:#ffffffb0;color:#23594d}
+.film-foot button{margin-left:auto;background:none;color:#135e51;border:none}
+.result button,.todo button,.history>summary{display:flex;align-items:center;gap:7px}
+.result video{display:block;width:100%;max-height:42vh;margin-top:16px;border-radius:12px;background:#10221f}
+.todo{justify-content:space-between;background:#fffaed;border:1px solid #ecdbac;border-radius:16px;padding:16px;color:#664a17}
+.history>summary{padding:10px 2px;color:#445f59;opacity:1}
+.history>summary:after{content:'展开';margin-left:auto;font-size:.9rem}
+.history[open]>summary:after{content:'收起'}
+.history article{margin-top:10px}
+@media(max-width:560px){.result{padding:14px}.icon{display:none}.film-row,.film-foot{gap:8px}.film-foot select{max-width:100%}}
 </style>
