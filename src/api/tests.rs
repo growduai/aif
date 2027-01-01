@@ -1840,6 +1840,29 @@ async fn git_source_scope_and_sync() {
         .is_empty());
     let items = json_call(&app, &url, Value::Null).await;
     let id = &items[1]["id"];
+    let claims = format!("{a}/claims");
+    let proposal = |key: &Value, quote: &str| json!({"model":"mock","message":json!({"tool":"knowledge.propose","params":{"statement":"待核对的判断","evidence":[{"source_id":key,"revision":1,"quote":quote,"relation":"supports"}]}}).to_string()});
+    for (key, quote) in [
+        (&items[0]["id"], "localOnly"),
+        (id, "notPresent"),
+        (id, "firstSymbol"),
+    ] {
+        call(
+            &app,
+            &format!("{a}/chat"),
+            Some(proposal(key, quote).to_string().into_bytes()),
+            StatusCode::OK,
+        )
+        .await;
+    }
+    let pending = json_call(&app, &claims, Value::Null).await;
+    assert_eq!(pending.as_array().unwrap().len(), 1, "{pending}");
+    assert_eq!(pending[0]["stale"], 0);
+    assert_eq!(pending[0]["evidence"][0]["commit"], items[1]["head"]);
+    assert_eq!(
+        json_call(&app, &format!("{b}/claims"), Value::Null).await,
+        json!([])
+    );
     let sync = json!({"action":"sync","id":id});
     std::fs::write(repo.path().join("page.c"), "secondSymbol").unwrap();
     assert_eq!(json_call(&app, &url, sync.clone()).await[1]["revision"], 1);
@@ -1853,7 +1876,9 @@ async fn git_source_scope_and_sync() {
             .len(),
         1
     );
+    assert_eq!(json_call(&app, &claims, Value::Null).await[0]["stale"], 1);
     json_call(&app, &url, json!({"action":"revoke","id":id})).await;
+    assert_eq!(json_call(&app, &claims, Value::Null).await, json!([]));
     assert!(app::document::search(&pool, pid, "secondSymbol", 3)
         .await
         .unwrap()

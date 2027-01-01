@@ -29,13 +29,17 @@ async function run(fn:()=>Promise<void>) {
   try { await fn() } catch(e) { error.value = explain(e) }
   finally { busy.value = false; emit('busy',false) }
 }
+type Claim={id:string;conversation:string;statement:string;stale:number;evidence:{path:string;commit:string;revision:number;relation:string;anchor:{line:number;text:string}}[]}
+const claims=ref<Claim[]>([])
 type Source={id:string;repo:string;path:string;revision:number;head:string;share:number}
 const sources=ref<Source[]>([]),repo=ref(''),sourcePath=ref(''),share=ref(false)
 function changeSource(action:string,id?:string){
-  if(action==='revoke'&&!confirm('移除本地缓存并停止后续检索？已有会话记录将保留。'))return
+  if(action==='revoke'&&!confirm('移除本地缓存及引用它的整条判断候选，并停止后续检索？已有会话记录将保留。'))return
   run(async()=>{
     sources.value=await api<Source[]>(base+'sources',action==='bind'?{action,repo:repo.value,path:sourcePath.value,share:share.value}:{action,id})
     hits.value=[]
+    claims.value=[]
+    claims.value=await api(base+'claims')
     if(action==='bind'){sourcePath.value='';share.value=false}
     notice.value=action==='sync'?'已核对当前提交':action==='bind'?'来源已添加':'已停止检索该来源'
   })
@@ -43,7 +47,7 @@ function changeSource(action:string,id?:string){
 function open(key:Panel) {
   panel.value = key
   run(async ()=>{
-    if(key==='documents'){docs.value=await api(base+key);sources.value=await api(base+'sources')}
+    if(key==='documents'){docs.value=await api(base+key);sources.value=await api(base+'sources');claims.value=await api(base+'claims')}
     if(key==='memories') memories.value = await api(base+key)
     if(key==='growth') {
       history.value = await api(base+key)
@@ -123,6 +127,20 @@ function decide(payload:Record<string,string|boolean>){
         <form class="row" @submit.prevent="search"><input aria-label="搜索知识库" v-model.trim="query" placeholder="输入关键词查找原文" maxlength="200" @input="hits=[];notice=''"><button :disabled="!query">搜索</button></form>
       </div>
       <div class="surface">
+      <section v-if="claims.length" class="flow">
+        <h3>待复核的判断</h3>
+        <small>显示最近 50 条。系统已核对原文位置，判断和证据关系由模型提出。</small>
+        <article v-for="c in claims" :key="c.id" style="overflow-wrap:anywhere">
+          <strong>{{c.stale?'来源已更新，请重新核对':'待复核'}}</strong>
+          <p>{{c.statement}}</p>
+          <details v-for="(e,i) in c.evidence" :key="i">
+            <summary>{{e.relation==='supports'?'支持材料':'反证'}} · {{e.path}} · 第 {{e.anchor.line}} 行</summary>
+            <blockquote style="white-space:pre-wrap">{{e.anchor.text}}</blockquote>
+            <small>文件版本 {{e.revision}} · Git {{e.commit}}</small>
+          </details>
+          <button @click="emit('conversation',c.conversation)">回到原对话</button>
+        </article>
+      </section>
       <h3>持续学习来源 · {{sources.length}}</h3>
       <details><summary>添加本地 Git 文件</summary>
         <form class="flow" @submit.prevent="changeSource('bind')">

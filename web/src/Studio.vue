@@ -447,6 +447,7 @@ function download() {
                     <button @click="discussGap(msg.content)">讨论可选方案</button>
                     <button @click="navigate('能力')">查看已有能力</button>
                   </template>
+                  <button v-if="msg.tools?.includes('knowledge.propose')" @click="learningPanel='documents';navigate('成长')">核对判断依据</button>
                   <button class="copy-reply" @click="copyReply(index,msg.content)"><Copy/>{{copied===index?'已复制':'复制'}}</button>
                   <details><summary>使用这条回复</summary>
                     <button @click="planFrom(index)">转为工作目标</button>

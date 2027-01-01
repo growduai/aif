@@ -355,3 +355,8 @@ pub(super) async fn change_source(
     }
     Ok(Json(json!(app::sources::list(&ws.pool, &id).await?)))
 }
+
+pub(super) async fn claims(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
+    check(&ws, &id, "aip.document").await?;
+    Ok(Json(json!(app::sources::claims(&ws.pool, &id).await?)))
+}
