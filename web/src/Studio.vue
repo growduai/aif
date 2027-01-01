@@ -168,6 +168,11 @@ function openQueue(key:string){
   Object.assign(inbox,{filter:key,query:'',limit:8})
   navigate('记录')
 }
+function continueInvestigation(question:string,terms:string[]){
+  if(draft.value.trim()){error.value='请先处理输入框里的草稿。';return}
+  draft.value='请继续核对以下问题，优先补查上次没有找到的线索。请说明证据和仍无法验证的部分。\n'+question+'\n待查词：'+terms.join('、')
+  nextTick(()=>inputBox.value?.focus())
+}
 function discussGap(report:string){
   if(draft.value.trim()){error.value='请先处理输入框里的草稿。';return}
   draft.value=`请保留原目标，比较补充能力与调整方案的代价和局限。先讨论，不创建任务。以下是此前的缺口说明。\n${report}`
@@ -458,7 +463,7 @@ function download() {
               </div>
               <div v-else>{{ msg.content }}</div>
             </div>
-            <ConversationWork v-if="cid && tab==='工作台' && !busy" :key="cid+traceVersion" :person="id" :cid="cid" :messages="messages" @check="reviewCheck" @revise="reviseInChat" @go="openThread" @loaded="scroll()"/>
+            <ConversationWork v-if="cid && tab==='工作台' && !busy" :key="cid+traceVersion" :person="id" :cid="cid" :messages="messages" @investigate="continueInvestigation" @check="reviewCheck" @revise="reviseInChat" @go="openThread" @loaded="scroll()"/>
           </div>
           <div class="jump" v-if="!follow && messages.length">
             <button @click="scroll(true)"><ArrowDown/>回到最新</button>

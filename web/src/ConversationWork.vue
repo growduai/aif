@@ -4,10 +4,12 @@ import {onMounted,onUnmounted,ref} from 'vue'
 import {api,date,explain,stateLabel,type Message,type TaskDetail} from './api'
 import {label} from './work'
 const props=defineProps<{person:string;cid:string;messages:Message[]}>()
-const emit=defineEmits<{go:[page:string,id:string];loaded:[];check:[task:string,title:string,revision:number,sha256:string];revise:[id:string,title:string,note:string]}>()
+const emit=defineEmits<{go:[page:string,id:string];loaded:[];investigate:[question:string,terms:string[]];check:[task:string,title:string,revision:number,sha256:string];revise:[id:string,title:string,note:string]}>()
 type Item={id:string;seq:number|null;title:string;state:string;events:{event:string;state:string;at:string}[]}
 type Task=Item & {at:string;origin:{kind:string|null;version:string|null;goal_revision:number|null;model:string|null;profile:string|null};display_state:string;parent:string|null;goal:string|null;files:{name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
-type Trace={tasks:Task[];goals:Item[];calls:{seq:number;tool:string;state:string;at:string}[]}
+type Progress={question:string;steps:{query:string;hits:number}[]}
+const missing=(p:Progress)=>p.steps.filter(s=>!s.hits).map(s=>s.query)
+type Trace={tasks:Task[];goals:Item[];calls:{progress?:Progress|null;seq:number;tool:string;state:string;at:string}[]}
 const data=ref<Trace>(),error=ref('')
 const feedback=ref(''),saving=ref(false)
 async function inspect(t:Task){
@@ -66,7 +68,7 @@ function parent(t:Task){
   return data.value?.tasks.find(row=>row.id===t.parent)?.title||data.value?.goals.find(row=>row.id===t.goal)?.title
 }
 const sources:Record<string,string>={conversation:'对话需求',manual:'独立工作',reply:'从回复创建',task:'任务派生',goal:'目标派发'}
-const names:Record<string,string>={snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.gap':'说明能力缺口','capability.list':'查询能力','capability.propose':'提交扩展提案','capability.revise':'提交修订提案','knowledge.propose':'提交判断候选','knowledge.search':'检索知识','draft.create':'创建文档草稿','document.read_revision':'读取文档版本'}
+const names:Record<string,string>={snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.gap':'说明能力缺口','capability.list':'查询能力','capability.propose':'提交扩展提案','capability.revise':'提交修订提案','knowledge.propose':'提交判断候选','knowledge.search':'检索知识','knowledge.investigate':'补查依据','draft.create':'创建文档草稿','document.read_revision':'读取文档版本'}
 const name=(s:string)=>names[s]||readable(stateLabel(s))
 </script>
 <template>
@@ -75,6 +77,15 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
     <strong>本次对话的工作</strong>
     <p role="status" v-if="feedback">{{feedback}}</p>
     <small v-if="!data.tasks.length && data.calls.some(c=>c.tool==='draft.create' && c.state==='ok')">已创建草稿，本会话暂无扩展任务记录。</small>
+    <template v-for="(call,i) in data.calls" :key="'progress'+i">
+      <article v-if="call.progress">
+        <small>补查依据 · {{date(call.at)}}</small>
+        <strong>{{call.progress.question}}</strong>
+        <div v-for="step in call.progress.steps" :key="step.query">{{step.query}} · {{step.hits?'找到 '+step.hits+' 条线索':'未找到可用线索'}}</div>
+        <small>线索仍需核对原文。补充或同步资料后可以继续查找。</small>
+        <button v-if="missing(call.progress).length" @click="emit('investigate',call.progress.question,missing(call.progress))">继续补查未命中项</button>
+      </article>
+    </template>
     <details v-if="data.calls.length"><summary>工具调用 · {{data.calls.length}}</summary>
       <div v-for="(c,i) in data.calls" :key="i">{{date(c.at)}} · {{name(c.tool)}} · {{name(c.state)}}</div>
     </details>

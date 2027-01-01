@@ -1840,6 +1840,32 @@ async fn git_source_scope_and_sync() {
         .is_empty());
     let items = json_call(&app, &url, Value::Null).await;
     let id = &items[1]["id"];
+    let plan = json!({"tool":"knowledge.investigate","params":{"question":"定位代码与文章","queries":["firstSymbol","localOnly","unknownSymbol"]}});
+    let response = call(
+        &app,
+        &format!("{a}/chat"),
+        Some(
+            json!({"model":"mock","message":plan.to_string()})
+                .to_string()
+                .into_bytes(),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let stream = String::from_utf8(response).unwrap();
+    let cid = stream
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line.strip_prefix("data: ")?).ok())
+        .find_map(|v| v["conversation"].as_str().map(str::to_owned))
+        .unwrap();
+    let work = json_call(&app, &format!("{a}/conversations/{cid}/work"), Value::Null).await;
+    let calls = work["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 1, "{work}");
+    let progress = &calls[0]["progress"];
+    assert_eq!(progress["steps"][0]["hits"], 1, "{work}");
+    assert_eq!(progress["steps"][1]["hits"], 0);
+    assert_eq!(progress["steps"][2]["hits"], 0);
+    assert!(progress.get("excerpts").is_none());
     let claims = format!("{a}/claims");
     let proposal = |key: &Value, quote: &str| json!({"model":"mock","message":json!({"tool":"knowledge.propose","params":{"statement":"待核对的判断","evidence":[{"source_id":key,"revision":1,"quote":quote,"relation":"supports"}]}}).to_string()});
     for (key, quote) in [
