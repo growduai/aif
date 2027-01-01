@@ -880,6 +880,44 @@ async fn production_create_review_and_resume_with_fake_aiv() {
     assert_eq!(resumed["production"]["script_task_id"], tid);
     let list = json_call(&app, &format!("{base}/productions"), Value::Null).await;
     assert_eq!(list[0]["stage"], "narration");
+    let voice_url = format!("{base}/tasks/{tid}/narration");
+    let plan = json_call(&app, &voice_url, Value::Null).await;
+    assert_eq!(plan["script"], "Fixture revised");
+    assert!(plan["issue"].is_string());
+    call(
+        &app,
+        &voice_url,
+        Some(
+            json!({"action":"generate","allow_remote":true,"token":"obsolete"})
+                .to_string()
+                .into_bytes(),
+        ),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let docs = format!("{base}/documents");
+    json_call(
+        &app,
+        &docs,
+        json!({"name":"fresh.md","content":"# 新文章\n\n从知识库生成口播。"}),
+    )
+    .await;
+    let rows = json_call(&app, &docs, Value::Null).await;
+    let key = rows[0]["document_id"].as_str().unwrap();
+    let start = |version: &'static [u8]| {
+        form(&[
+            ("document", None, key.as_bytes()),
+            ("revision", None, version),
+        ])
+    };
+    assert_eq!(
+        send(&app, &create, start(b"2")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (code, draft) = send(&app, &create, start(b"1")).await;
+    assert_eq!(code, StatusCode::OK, "{draft}");
+    assert_eq!(draft["task_state"], "ReviewRequired");
+    assert_eq!(draft["source_name"], format!("{key}-v1.md"));
     // 字幕字数非法、制作不存在
     call(
         &app,
@@ -1909,4 +1947,140 @@ async fn git_source_scope_and_sync() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+#[ignore = "需要相邻 aiv 仓库的 release 构建"]
+async fn library_to_real_aiv() {
+    let (root, app) = setup().await;
+    let base = person(&app).await;
+    let pool = app::open_workspace(root.path()).await.unwrap();
+    let cap = app::capability::load(&std::fs::canonicalize("../aiv").unwrap()).unwrap();
+    app::capability::install(&pool, &cap).await.unwrap();
+    app::capability::set_enabled(&pool, "aiv", true)
+        .await
+        .unwrap();
+    for permission in ["input.read", "output.write"] {
+        app::capability::grant_installed(&pool, "aiv", permission, "user")
+            .await
+            .unwrap();
+    }
+    app::capability::set_person(&pool, base.rsplit('/').next().unwrap(), "aiv", true)
+        .await
+        .unwrap();
+    let docs = format!("{base}/documents");
+    let url = format!("{base}/production-mode");
+    assert_eq!(json_call(&app, &url, Value::Null).await["enabled"], false);
+    json_call(&app, &url, json!({"enabled":true})).await;
+    assert_eq!(json_call(&app, &url, Value::Null).await["enabled"], true);
+    let line = "数据库服务启动后，可以先检查当前连接所使用的数据库名称。";
+    json_call(
+        &app,
+        &docs,
+        json!({"name":"query.md","content":format!("# 查询\n\n{line}")}),
+    )
+    .await;
+    let rows = json_call(&app, &docs, Value::Null).await;
+    let key = rows[0]["document_id"].as_str().unwrap();
+    let body=format!("--b\r\nContent-Disposition: form-data; name=\"document\"\r\n\r\n{key}\r\n--b\r\nContent-Disposition: form-data; name=\"revision\"\r\n\r\n1\r\n--b--\r\n");
+    let req = Request::builder()
+        .uri(format!("{base}/tasks/production"))
+        .method("POST")
+        .header("host", HOST)
+        .header("origin", format!("http://{HOST}"))
+        .header("x-aif", "1")
+        .header("content-type", "multipart/form-data; boundary=b")
+        .body(Body::from(body))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let draft: Value =
+        serde_json::from_slice(&to_bytes(res.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    assert_eq!(draft["task_state"], "Completed", "{draft}");
+    let tid = draft["task_id"].as_str().unwrap();
+    let detail = json_call(&app, &format!("{base}/tasks/{tid}"), Value::Null).await;
+    assert_eq!(detail["review"]["body"].as_str().unwrap().trim(), line);
+    json_call(
+        &app,
+        &docs,
+        json!({"name":"second.md","content":"# 测试文档\n另一份文档用于演示从会话制作视频。"}),
+    )
+    .await;
+    let rows = json_call(&app, &docs, Value::Null).await;
+    let doc = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["document_id"] != key)
+        .unwrap();
+    let pid = base.rsplit('/').next().unwrap();
+    let resolved = app::production::resolve_video(
+        &pool,
+        root.path(),
+        pid,
+        "请把《测试文档》做成视频",
+        "测试文档",
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.document, doc["document_id"]);
+    assert!(resolved.auto);
+    for (input, title) in [
+        ("不要把《测试文档》做成视频", "测试文档"),
+        ("请把《测试文档》做成视频", "second.md"),
+        ("把《测试文档》和《其他》做成视频", "测试文档"),
+        ("介绍《测试文档》", "测试文档"),
+    ] {
+        assert!(
+            app::production::resolve_video(&pool, root.path(), pid, input, title)
+                .await
+                .is_err()
+        );
+    }
+    let body = json!({"model":"mock","message":"制作视频","video":{"document":doc["document_id"],"revision":1,"pipeline":"aiv:oral-video","auto":true}});
+    let bytes = call(
+        &app,
+        &format!("{base}/chat"),
+        Some(body.to_string().into_bytes()),
+        StatusCode::OK,
+    )
+    .await;
+    let events: Vec<Value> = std::str::from_utf8(&bytes)
+        .unwrap()
+        .lines()
+        .filter_map(|s| s.strip_prefix("data:"))
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    let cid = events[0]["conversation"].as_str().unwrap();
+    let trace = json_call(
+        &app,
+        &format!("{base}/conversations/{cid}/work"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(trace["tasks"].as_array().unwrap().len(), 1, "{events:?}");
+    assert_eq!(trace["tasks"][0]["state"], "Completed");
+    assert_eq!(trace["calls"][0]["tool"], "production.create");
+    assert!(!events.last().unwrap()["reply"]
+        .as_str()
+        .unwrap()
+        .contains("视频已生成"));
+}
+
+#[tokio::test]
+async fn auto_mode_persists_per_person_until_disabled() {
+    let (root, app) = setup().await;
+    let base = person(&app).await;
+    let other = json_call(&app, "/api/people", json!({"name":"独立人物"})).await;
+    let url = format!("{base}/production-mode");
+    let id = base.rsplit('/').next().unwrap();
+    json_call(&app, &url, json!({"enabled":true})).await;
+    let pool = app::open_workspace(root.path()).await.unwrap();
+    assert!(app::production::auto_mode(&pool, id).await.unwrap());
+    assert!(
+        !app::production::auto_mode(&pool, other["person_id"].as_str().unwrap())
+            .await
+            .unwrap()
+    );
+    json_call(&app, &url, json!({"enabled":false})).await;
+    assert!(!app::production::auto_mode(&pool, id).await.unwrap());
 }

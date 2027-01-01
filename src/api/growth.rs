@@ -313,8 +313,8 @@ pub(super) async fn lesson_sources(State(ws): State<Shared>, Path(id): Path<Stri
             if let Some(title) = source.lines().find_map(|line| line.strip_prefix("# ")) {
                 item["title"] = json!(title.chars().take(100).collect::<String>());
             }
+            list.push(item);
         }
-        list.push(item);
     }
     Ok(Json(json!(list)))
 }

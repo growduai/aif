@@ -5,6 +5,8 @@ export function readable(key:string){
  return Object.hasOwn(labels,key)?labels[key]:key
 }
 export function taskName(title:string){
+ const stage=title.match(/^([a-f0-9]{64}\.md) (script|storyboard|render)$/)
+ if(stage)return stage[2]==='script'?'口播稿':stage[2]==='storyboard'?'视频分镜':'讲解视频'
  return title.replace(/^待确认扩展 · (.+) \/ (.+)$/,(_,provider,op)=>readable(op)+' · '+provider)
  .replace(/^修订 · (.+) · \/title$/,'修改作品标题 · $1')
 }

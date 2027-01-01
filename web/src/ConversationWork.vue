@@ -68,7 +68,7 @@ function parent(t:Task){
   return data.value?.tasks.find(row=>row.id===t.parent)?.title||data.value?.goals.find(row=>row.id===t.goal)?.title
 }
 const sources:Record<string,string>={conversation:'对话需求',manual:'独立工作',reply:'从回复创建',task:'任务派生',goal:'目标派发'}
-const names:Record<string,string>={snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.gap':'说明能力缺口','capability.list':'查询能力','capability.propose':'提交扩展提案','capability.revise':'提交修订提案','knowledge.propose':'提交判断候选','knowledge.search':'检索知识','knowledge.investigate':'补查依据','draft.create':'创建文档草稿','document.read_revision':'读取文档版本'}
+const names:Record<string,string>={'production.create':'制作视频',snapshot:'迁移时状态',task:'任务',ok:'成功',error:'失败',pending:'待审核',accepted:'已通过',rejected:'已退回','capability.gap':'说明能力缺口','capability.list':'查询能力','capability.propose':'提交扩展提案','capability.revise':'提交修订提案','knowledge.propose':'提交判断候选','knowledge.search':'检索知识','knowledge.investigate':'补查依据','draft.create':'创建文档草稿','document.read_revision':'读取文档版本'}
 const name=(s:string)=>names[s]||readable(stateLabel(s))
 </script>
 <template>
@@ -122,7 +122,7 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
         </div>
       </details>
       <small v-if="t.files.length">产物 · {{t.files.map(f=>f.name||f.kind).join('、')}}</small>
-      <button @click="emit('go','记录',t.id)">{{t.display_state==='Returned'?'查看退回意见':t.state==='ReviewRequired'?'查看并审核':t.state==='Planned'?'查看待确认任务':'查看任务与产物'}}</button>
+      <button @click="emit('go','记录',t.id)">{{t.state==='Completed' && t.files.some(f=>f.kind==='video')?'查看成片':t.display_state==='Returned'?'查看退回意见':t.state==='ReviewRequired'?'查看并审核':t.state==='Planned'?'查看待确认任务':'查看任务与产物'}}</button>
     </article>
   </section>
 </template>

@@ -4,7 +4,8 @@ use axum::extract::Multipart;
 use serde::Deserialize;
 
 const MAX_SOURCE: usize = 8 * 1024 * 1024;
-const DEFAULT_CHARS: i64 = 20;
+const SUBTITLE_CHARS: i64 = 20;
+const SCRIPT_CHARS: i64 = 600;
 
 fn usage_error(e: AipError) -> Error {
     match e {
@@ -32,6 +33,33 @@ fn chars(n: i64) -> Result<i64> {
     }
 }
 
+pub(super) async fn mode(State(ws): State<Shared>, Path(id): Path<String>) -> Data {
+    let person = ws.person(&id).await?;
+    Ok(Json(
+        json!({"enabled":app::production::auto_mode(&ws.pool,&person.person_id).await?,"service":app::production::auto_service(&ws.pool,&ws.root,&person.person_id).await?}),
+    ))
+}
+pub(super) async fn set_mode(
+    State(ws): State<Shared>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Data {
+    let enabled = body["enabled"]
+        .as_bool()
+        .ok_or_else(|| invalid("请选择审核模式"))?;
+    let _guard = ws.lock()?;
+    let person = ws.person(&id).await?;
+    app::production::set_auto_mode(
+        &ws.pool,
+        &ws.root,
+        &person.person_id,
+        enabled,
+        &body["service"],
+    )
+    .await?;
+    Ok(Json(json!({"enabled":enabled})))
+}
+
 const AIE: &str = "aie:interactive";
 async fn choices_for(ws: &Shared, id: &str) -> Result<Vec<String>> {
     let person = ws.person(id).await?;
@@ -53,7 +81,7 @@ pub(super) async fn choices(State(ws): State<Shared>, Path(id): Path<String>) ->
     Ok(Json(json!(choices_for(&ws, &id).await?)))
 }
 
-/// multipart：可选 `title`、可选 `max_chars`、恰好一个 `file`（.md/.txt/.json，UTF-8 文本）。
+/// multipart：可选 `title`、可选 `max_chars`、来源为 file 或 document + revision。
 /// 创建制作记录并运行首阶段任务；审稿在任务详情中完成。
 pub(super) async fn create(
     State(ws): State<Shared>,
@@ -63,6 +91,8 @@ pub(super) async fn create(
     let mut title = String::new();
     let mut pipeline = None;
     let mut max_chars = None;
+    let mut document = None;
+    let mut revision = None;
     let mut source: Option<(std::path::PathBuf, String)> = None;
     let dir = tempfile::tempdir().map_err(|_| {
         Error(
@@ -96,6 +126,20 @@ pub(super) async fn create(
                         .map_err(|_| invalid("字数上限必须是整数。"))?,
                 );
             }
+            Some("document") if document.is_none() => {
+                document = Some(field.text().await.map_err(|_| invalid("文档编号无效"))?);
+            }
+            Some("revision") if revision.is_none() => {
+                revision = Some(
+                    field
+                        .text()
+                        .await
+                        .map_err(|_| invalid("版本无效"))?
+                        .parse::<i64>()
+                        .map_err(|_| invalid("版本无效"))?,
+                );
+            }
+            Some("document" | "revision") => return Err(invalid("重复的文档参数。")),
             Some("file") => {
                 if source.is_some() {
                     return Err(invalid("只能选择一个来源文件。"));
@@ -136,12 +180,12 @@ pub(super) async fn create(
             _ => {}
         }
     }
-    let (path, source_name) = source.ok_or_else(|| invalid("请选择来源文件。"))?;
+
     let title = title.trim();
     if title.chars().count() > 200 {
         return Err(invalid("标题不超过 200 字。"));
     }
-    let max_chars = chars(max_chars.unwrap_or(DEFAULT_CHARS))?;
+    let max_chars = chars(max_chars.unwrap_or(SCRIPT_CHARS))?;
     let _guard = ws.lock()?;
     let choices = choices_for(&ws, &id).await?;
     let selected = match pipeline {
@@ -149,6 +193,35 @@ pub(super) async fn create(
         None if choices.len() == 1 => choices[0].clone(),
         _ => return Err(invalid("请选择当前人物已授权并加载的制作流水线。")),
     };
+    if document.is_some() || revision.is_some() {
+        let (Some(doc), Some(version)) = (document, revision) else {
+            return Err(invalid("请选择文档及版本。"));
+        };
+        if selected == AIE || source.is_some() {
+            return Err(invalid("口播制作只能选择一种来源。"));
+        }
+        app::capability::ensure_person_feature(&ws.pool, &id, "aip.document").await?;
+        let current = app::document::doc_list(&ws.pool, &id)
+            .await?
+            .into_iter()
+            .find(|d| d.document_id == doc && d.current_revision == version)
+            .ok_or_else(|| invalid("文档已变化，请刷新后重新选择。"))?;
+        let text = app::document::revision_text(&ws.pool, &ws.root, &id, &doc, version).await?;
+        if text.trim().is_empty() || text.len() > MAX_SOURCE {
+            return Err(invalid("文档不能为空，且不超过 8 MiB。"));
+        }
+        let name = format!("{}-v{version}.md", current.document_id);
+        if !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        {
+            return Err(invalid("文档编号无效"));
+        }
+        let path = dir.path().join(&name);
+        tokio::fs::write(&path, text).await.map_err(io_error)?;
+        source = Some((path, name));
+    }
+    let (path, source_name) = source.ok_or_else(|| invalid("请选择来源文件。"))?;
     let is_json = source_name.to_ascii_lowercase().ends_with(".json");
     if selected == AIE {
         if !is_json {
@@ -169,16 +242,27 @@ pub(super) async fn create(
         (!title.is_empty()).then_some(title),
         "production",
         max_chars,
-        DEFAULT_CHARS,
+        SUBTITLE_CHARS,
         Some(&selected),
     )
     .await
     .map_err(usage_error)?;
+    let auto = selected != AIE
+        && app::production::auto_script(&ws.pool, &ws.root, &id, &created, &path).await?;
+    let stopped = if auto {
+        app::production::auto_finish(&ws.pool, &ws.root, &id, &created)
+            .await
+            .is_err()
+    } else {
+        false
+    };
     Ok(Json(json!({
+        "auto_stopped":stopped,
+        "auto_accepted":auto,
         "production_id": created["production_id"],
         "task_id": created["task_id"],
         "script_task_id": created["task_id"],
-        "task_state": created["task_state"],
+        "task_state": if auto {json!("Completed")} else {created["task_state"].clone()},
         "source_name": source_name,
     })))
 }
@@ -217,7 +301,9 @@ pub(super) async fn resume(
         .map_err(usage_error)?;
     let mut p = status["production"].clone();
     for_workshop(&mut p);
-    let open_task = result["task_id"].as_str();
+    let open_task = p["video_task_id"]
+        .as_str()
+        .or_else(|| result["task_id"].as_str());
     Ok(Json(json!({
         "resume": result,
         "production": p,
@@ -261,6 +347,15 @@ pub(super) fn for_workshop(p: &mut Value) {
             s["stage_id"].clone()
         }
     });
+    if current.is_none() && p["status"] == "active" {
+        if let Some(video) = stages
+            .last()
+            .filter(|s| s["operation"] == "video.render" && s["task_id"].is_string())
+        {
+            p["video_task_id"] = video["task_id"].clone();
+            p["stage"] = json!("review");
+        }
+    }
     p["script_task_id"] = task;
     if let Some(stage) = stage {
         p["stage"] = stage;
@@ -301,4 +396,15 @@ pub(super) async fn export_html(
         bytes,
     )
         .into_response())
+}
+
+#[test]
+fn finished_video_opens_review_without_accepting() {
+    let mut row = json!({"status":"active","stage":"render","stages":[
+        {"operation":"script.propose","task_id":"s","state":"completed"},
+        {"operation":"video.render","task_id":"r","state":"completed"}]});
+    for_workshop(&mut row);
+    assert_eq!(row["stage"], "review");
+    assert_eq!(row["video_task_id"], "r");
+    assert_eq!(row["status"], "active");
 }

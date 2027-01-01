@@ -162,6 +162,12 @@ fn unpack(bytes: &[u8], target: &std::path::Path) -> Result<()> {
         std::fs::create_dir_all(path.parent().unwrap()).map_err(io_error)?;
         let mut file = std::fs::File::create(&path).map_err(io_error)?;
         std::io::copy(&mut entry, &mut file).map_err(io_error)?;
+        #[cfg(unix)]
+        if entry.unix_mode().is_some_and(|mode| mode & 0o100 != 0) {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o700))
+                .map_err(io_error)?;
+        }
     }
     Ok(())
 }

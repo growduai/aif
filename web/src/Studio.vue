@@ -3,7 +3,7 @@ import ContentView from './ContentView.vue'
 import { PenLine, Eye, NotebookPen, RotateCcw, CircleCheck, History as HistoryIcon, Archive, UserRoundPen } from 'lucide-vue-next'
 import PersonDetails from './PersonDetails.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, watch, ref } from 'vue'
-import { ArrowDown, Search, Copy, ArrowUp, Sprout, BookUser, Box, Download, GitBranch, History, Images, Plus, Upload, Blocks, Layers } from 'lucide-vue-next'
+import { ArrowDown, Search, Copy, ArrowUp, Sprout, BookUser, Download, GitBranch, History, Images, Plus, Upload, Blocks, Layers } from 'lucide-vue-next'
 import { api, date, explain, portrait, request, stream, type Detail, type Home, type Message, type Person } from './api'
 import Versions from './Versions.vue'
 import { reactive } from 'vue'
@@ -289,21 +289,43 @@ function prototype(seq?:number){
   if(!modelKnown.value||model.value==='mock'){error.value='请在已配置对话模型的会话中开发原型。';return}
   if(confirm(`将缺口说明和对话上下文发送给 ${model.value}，可能产生费用。允许在独立项目创建 Python 原型及测试文件，并检查语法。不会运行代码或安装扩展。继续吗？`))send(undefined,undefined,seq)
 }
+type VideoSource={document_id:string;current_revision:number;rel_path:string}
+const videoDocs=ref<VideoSource[]>([]),videoDoc=ref<VideoSource>(), videoFlows=ref<string[]>([]), videoFlow=ref(''),videoMode=ref(false),videoAuto=ref(false)
+watch(cid,()=>{videoMode.value=false;videoDoc.value=undefined})
+function chooseVideo(){
+  if(videoMode.value){videoMode.value=false;return}
+  run(async()=>{
+    const flows=(await api<string[]>(path+'/production-pipelines')).filter(f=>f!=='aie:interactive')
+    if(!flows.length)throw new Error('请在人物能力中加载口播视频扩展。')
+    videoFlows.value=flows
+    videoFlow.value=flows.length===1?flows[0]:''
+    videoDocs.value=await api<VideoSource[]>(path+'/documents')
+    if(!videoDocs.value.length)throw new Error('请先在学习和记忆中添加文档。')
+    videoAuto.value=(await api<{enabled:boolean}>(path+'/production-mode')).enabled
+    videoDoc.value=undefined
+    videoMode.value=true
+  })
+}
 function send(check?:{task:string;revision:number;sha256:string},title?:string,gap_seq?:number) {
-  const message = gap_seq!=null?`请针对第 ${gap_seq} 条消息的能力缺口开发独立原型和测试文件，仅检查语法。`:check?`请对照原始需求自检「${title}」第 ${check.revision} 版（任务 ${check.task}），说明依据和无法验证的部分。`:draft.value.trim()
+  const doc=!check && gap_seq==null && videoMode.value ? videoDoc.value : undefined
+  if(videoMode.value && !check && gap_seq==null && (!doc||!videoFlow.value))return
+  const video=doc?{document:doc.document_id,revision:doc.current_revision,pipeline:videoFlow.value,auto:videoAuto.value}:undefined
+  const message = doc?`把《${doc.rel_path}》第 ${doc.current_revision} 版制作成口播视频。`:gap_seq!=null?`请针对第 ${gap_seq} 条消息的能力缺口开发独立原型和测试文件，仅检查语法。`:check?`请对照原始需求自检「${title}」第 ${check.revision} 版（任务 ${check.task}），说明依据和无法验证的部分。`:draft.value.trim()
   if (!message || !modelKnown.value) return
   run(async () => {
     const before = messages.value
     messages.value = [...before, {role:'user',content:message}, {role:'assistant',content:''}]
     if(!cid.value)newModel.value=model.value
-    if(!check&&gap_seq==null)draft.value = ''
+    if(!check&&gap_seq==null&&!doc)draft.value = ''
     scroll(true)
     try {
-      await stream(`${path}/chat`, { conversation:cid.value || null, model:model.value, message, check, gap_seq }, (conversation, reply) => {
+      await stream(`${path}/chat`, { conversation:cid.value || null, model:model.value, message, check, gap_seq, video }, (conversation, reply) => {
         if(conversation)cid.value = conversation
-        messages.value[messages.value.length - 1].content = reply
+        const pending=reply.trimStart()
+        messages.value[messages.value.length - 1].content = pending.startsWith('{') && pending.includes('"production.compose"') ? '正在撰写文章并准备视频…' : pending.startsWith('{') && pending.includes('"production.create"') ? '正在核对来源文章和制作进度…' : reply
         scroll()
       })
+      if(doc)videoMode.value=false
       // Read back the persisted turn, including only tools the server actually ran.
       if(cid.value){
         try{
@@ -313,7 +335,7 @@ function send(check?:{task:string;revision:number;sha256:string},title?:string,g
       }
     } catch(e) {
       messages.value = before
-      if(!check&&gap_seq==null)draft.value = message
+      if(!check&&gap_seq==null&&!doc)draft.value = message
       if (cid.value) messages.value = await api<Message[]>(`${path}/messages/${cid.value}`)
       throw e
     } finally { await props.reload() }
@@ -469,17 +491,24 @@ function download() {
             <button @click="scroll(true)"><ArrowDown/>回到最新</button>
           </div>
           <div class="composer">
-            <textarea ref="inputBox" v-model="draft" :disabled="busy" maxlength="16000" rows="2" aria-label="消息" placeholder="描述你的目标，或告诉我哪里需要改进…" @keydown="onKey"></textarea>
-            <div class="row"><Box/>
+            <div v-if="videoMode" class="row wrap">
+              <select v-if="videoFlows.length>1" aria-label="视频流程" v-model="videoFlow" :disabled="busy"><option value="">选择视频流程</option><option v-for="f in videoFlows" :key="f">{{f}}</option></select>
+              <select aria-label="视频来源文章" style="max-width:100%;flex:1;min-width:0" v-model="videoDoc" :disabled="busy"><option :value="undefined">选择知识库文章</option><option v-for="d in videoDocs" :key="d.document_id" :value="d">{{d.rel_path}} · v{{d.current_revision}}</option></select>
+              <button class="primary" :disabled="busy||!videoDoc||!videoFlow||!modelKnown" @click="send()">{{busy?'制作中…':'发送制作请求'}}</button>
+            </div>
+            <textarea v-else ref="inputBox" v-model="draft" :disabled="busy" maxlength="16000" rows="2" aria-label="消息" placeholder="描述你的目标，或告诉我哪里需要改进…" @keydown="onKey"></textarea>
+            <div class="row">
+              <button class="plain" :disabled="busy" :aria-pressed="videoMode" @click="chooseVideo">{{videoMode?'返回对话':'制作视频'}}</button>
               <select aria-label="模型" v-model="model" :disabled="(!!cid && !unbound) || busy">
                 <option v-if="unbound" disabled value="">请选择对话模型</option><option value="mock">离线回声</option><option v-for="m in home.models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.model }}</option>
                 <option v-if="model && !modelKnown" :value="model">{{ model }}（未配置）</option>
               </select>
               <button v-if="!home.models.length" class="plain" :disabled="busy" @click="emit('models')">添加模型</button>
-              <span class="spacer"></span><small v-if="draft.length>14000">{{draft.length}} / 16000</small><button class="primary send" aria-label="发送" :disabled="!draft.trim() || busy || !modelKnown" @click="send()"><ArrowUp/></button>
+              <span class="spacer"></span><small v-if="draft.length>14000">{{draft.length}} / 16000</small><button v-if="!videoMode" class="primary send" aria-label="发送" :disabled="!draft.trim() || busy || !modelKnown" @click="send()"><ArrowUp/></button>
             </div>
           </div>
-          <small class="hint">{{ !model?'首次发送前请选择模型。':model==='mock' ? '离线回声仅重复输入，不生成智能回复。' : '对话与上下文将发送至所选模型服务。' }}{{ cid && !unbound ? ' 切换模型请新建对话。' : '' }}</small>
+          <small v-if="videoMode" class="hint">{{videoAuto?'Auto 已开启，自动审稿并使用已绑定的语音服务，可能计费。':'生成初稿后等待你审核。'}}成片保存在当前对话，不自动发布。</small>
+          <small v-else class="hint">{{ !model?'首次发送前请选择模型。':model==='mock' ? '离线回声仅重复输入，不生成智能回复。' : '对话与上下文将发送至所选模型服务。' }}{{ cid && !unbound ? ' 切换模型请新建对话。' : '' }}</small>
         </div>
         <dialog class="project-results thread-detail" ref="threadDialog" aria-label="对话任务详情" @close="closeThread" @cancel="busy && $event.preventDefault()">
           <ThreadTask v-if="threadTask" :key="threadTask" :person="id" :task="threadTask"

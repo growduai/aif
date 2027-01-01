@@ -129,8 +129,11 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
     let install_limit = DefaultBodyLimit::max(64 * 1024 * 1024);
     Ok(Router::new()
         .route("/api/home", get(home))
-        .route("/api/people/{id}/sources",get(growth::sources).post(growth::change_source))
-        .route("/api/people/{id}/claims",get(growth::claims))
+        .route(
+            "/api/people/{id}/sources",
+            get(growth::sources).post(growth::change_source),
+        )
+        .route("/api/people/{id}/claims", get(growth::claims))
         .route(
             "/api/people/{id}/documents",
             get(growth::documents)
@@ -250,6 +253,10 @@ pub async fn router(root: PathBuf, host: String) -> std::result::Result<Router, 
         .route(
             "/api/people/{id}/production-pipelines",
             get(production::choices),
+        )
+        .route(
+            "/api/people/{id}/production-mode",
+            get(production::mode).post(production::set_mode),
         )
         .route("/api/people/{id}/productions", get(studio::productions))
         .route("/api/people/{id}/tasks", get(studio::tasks))

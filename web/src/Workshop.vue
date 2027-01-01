@@ -34,6 +34,18 @@ const note = ref(''), importRole = ref<Role>(role.value), openTask = ref('')
 const personCaps = ref<Record<string, boolean>>({}), ops = ref<Operation[]>([]), articleTitle = ref(''), articleFiles = ref<FileList>(), articlePick = ref<HTMLInputElement>()
 const articleOp = computed(() => ops.value.find(o => o.operation === 'article.adapt' && o.ready && personLoaded(o.capability)))
 const personLoaded = (id: string) => personCaps.value[id] === true
+const library=ref<Source[]>([]), selectedDoc=ref<Source>()
+type Mode={enabled:boolean;service?:{name:string;provider:string;fingerprint:string}|null}
+const mode=ref<Mode>({enabled:false})
+function toggleAuto(){
+  const enabled=!mode.value.enabled
+  const service=mode.value.service
+  if(enabled && !window.confirm(`为 ${props.person.display_name} 持续开启 Auto？后续新建口播视频将自动审核原文摘录，${service?'把口播稿和音色参数发送给 '+service.name+'（'+service.provider+'）合成配音，可能产生费用，并自动采用录音、制作视频':'缺少语音服务时暂停'}。不自动发布，可随时关闭。`))return
+  run(async()=>{
+    const saved=await api<Mode>(path+'/production-mode',{enabled,service})
+    mode.value={enabled:saved.enabled,service}
+  })
+}
 const pipelines = ref<string[]>([]), pipeline = ref(''), prodTitle = ref(''), prodFile = ref<File>(), prodPick = ref<HTMLInputElement>()
 const labels = { voice: '声音', portrait: '形象', brand: '品牌名', logo: '标识', intro: '片头', outro: '片尾', presenter:'真人出镜' }
 const channel: Record<string,string> = { brand: 'chat', voice: 'tts', portrait: 'image', logo: 'image', intro: 'video', outro: 'video', presenter:'video' }
@@ -164,7 +176,12 @@ async function load() {
   personCaps.value = Object.fromEntries(((await (await request(`${path}/capabilities`)).json()) as { id: string; loaded: boolean }[]).map(c => [c.id, c.loaded]))
   if(lessons.value)sources.value=await (await request(path+'/lesson-sources')).json()
   pipelines.value = await (await request(`${path}/production-pipelines`)).json()
-  pipeline.value = pipelines.value.length === 1 ? pipelines.value[0] : ''
+  if(pipelines.value.some(p=>p!=='aie:interactive'))mode.value=await api<Mode>(path+'/production-mode')
+  if(personLoaded('aip.document') && pipelines.value.some(p=>p!=='aie:interactive')){
+    library.value=await api<Source[]>(path+'/documents')
+  }
+  const oral=pipelines.value.filter(p=>p!=='aie:interactive')
+  pipeline.value = oral.length===1 ? oral[0] : pipelines.value.length===1 ? pipelines.value[0] : ''
   await Promise.all([loadProductions(),loadTasks()])
   productionLoaded.value=true
 }
@@ -270,6 +287,7 @@ function createArticle() {
 function onArticlePick(e: Event) { articleFiles.value = (e.target as HTMLInputElement).files ?? undefined }
 const interactive = computed(()=>pipeline.value==='aie:interactive')
 watch(pipeline,()=>{
+  selectedDoc.value=undefined
   prodFile.value=undefined
   if(prodPick.value) prodPick.value.value=''
 })
@@ -286,23 +304,33 @@ function downloadHtml(pid:string){
 }
 function createProduction() {
   const f = prodFile.value
-  if (!f) return
+  const doc = interactive.value ? undefined : selectedDoc.value
+  if (!f && !doc) return
   run(async () => {
     const form = new FormData()
     if (prodTitle.value.trim()) form.append('title', prodTitle.value.trim())
-    else if(interactive.value) form.append('title',f.name.replace(/\.json$/i,'').slice(0,200))
+    else if(interactive.value && f) form.append('title',f.name.replace(/\.json$/i,'').slice(0,200))
     form.append('pipeline', pipeline.value)
-    form.append('file', f)
+    if(doc){
+      form.append('document',doc.document_id)
+      form.append('revision',String(doc.current_revision))
+      if(!prodTitle.value.trim()) form.append('title',doc.rel_path.slice(-200))
+    }else if(f) form.append('file', f)
     const r = await (await request(`${path}/tasks/production`, form)).json()
+    selectedDoc.value=undefined
     prodTitle.value = ''; prodFile.value = undefined
     if (prodPick.value) prodPick.value.value = ''
-    await reloadLists(); openTask.value = r.task_id
-    notice.value = ''
+    await reloadLists()
+    const row=productions.value.find(p=>p.production_id===r.production_id)
+    openTask.value=r.auto_accepted ? row?.video_task_id||'' : r.task_id
+    notice.value=r.auto_accepted ? (row?.video_task_id?'视频已生成，请查看成片。':r.auto_stopped?'自动制作已暂停，请检查制作记录。请勿重复发起付费请求。':'已自动审稿，请查看制作记录并补齐所需素材或语音配置。') : mode.value.enabled&&!interactive.value?'初稿需要你审核。':''
   })
 }
 function onProductionPick(e: Event) { prodFile.value = (e.target as HTMLInputElement).files?.[0] }
 // 继续：推进到下一个人工门，由服务端决定打开哪个任务
 type Take = { candidate_id:string; provider_id:string; status:string; created_at:string; note?:string }
+type VoicePlan={token:string;voice:string;provider:string;service:string;pending:boolean}
+const voicePlan=ref<VoicePlan>(), scriptText=ref(''), voiceIssue=ref('')
 const narrationTask = ref(''), takes = ref<Take[]>([]), playing = ref(''), sound = ref('')
 function stopPreview() {
   if (sound.value) URL.revokeObjectURL(sound.value)
@@ -311,11 +339,12 @@ function stopPreview() {
 onBeforeUnmount(stopPreview)
 function narration(task:string, action = '', candidate = '') {
   const base = path + '/tasks/' + task + '/narration'
-const note = action === 'reject' ? promptReason() : ''
+  const note = action === 'reject' ? promptReason() : ''
   if (action === 'reject' && !note) return
   if (action === 'accept' && !window.confirm('将此配音用于本次制作？')) return
   const allow_remote = action === 'remote'
-  if (allow_remote && !window.confirm('允许本次将已审核口播稿发送给配置的语音服务吗？可能产生费用。')) return
+  const plan=voicePlan.value
+  if (allow_remote && (!plan || narrationTask.value!==task || !window.confirm(`允许将上方已审口播稿和音色参数交给 ${plan.provider}（${plan.service}）合成一次配音吗？可能产生费用。`))) return
   if (allow_remote) action = 'generate'
   run(async () => {
     stopPreview()
@@ -324,9 +353,18 @@ const note = action === 'reject' ? promptReason() : ''
       playing.value = candidate
       return
     }
-    const response = await request(base, action ? {action, candidate, note, allow_remote} : undefined)
-    takes.value = (await response.json()).candidates
+    const response = await request(base, action ? {action, candidate, note, allow_remote, token:plan?.token} : undefined)
+    const review=await response.json()
+    takes.value=review.candidates
+    voicePlan.value=review.plan
+    scriptText.value=review.script
+    voiceIssue.value=review.issue
     narrationTask.value = task
+    if(review.advanced){
+      await reloadLists()
+      openTask.value=productions.value.find(p=>p.production_id===review.advanced)?.video_task_id||''
+      notice.value=openTask.value?'视频已生成。':'请查看当前制作进度。'
+    }
     if (action === 'accept') notice.value = '已采用配音，点「继续」进入分镜。'
   })
 }
@@ -478,43 +516,61 @@ function stage(s: unknown) { return stages[s as string] || s }
       <p v-if="!productionLoaded && busy" role="status">正在读取制作资料和任务…</p>
       <div v-if="productionLoaded" v-show="!openTask">
 
+      <p v-if="productionLoaded && !pipelines.some(p=>p!=='aie:interactive')">暂无可用的口播视频流程。请在扩展管理中检查 AIV 是否已启用并授权给当前数字人。</p>
       <section v-if="lessons" class="box">
         <p v-if="data?.saved">使用 {{person.display_name}} 已保存的声音、形象、品牌、标识和片头片尾。</p>
         <p v-else>需要使用数字人的声音和形象时，请先在「基础完善 → 素材」保存人物版本。</p>
-        <h3>用已审母稿制作图文和视频</h3>
-        <p>仅列出已关联原声和视频的母稿。本地制作 PDF、讲解视频、配音和字幕。重新制作会保留旧任务，成片需人工审核。</p>
+        <h3>重制已有视频与图文</h3>
+        <p>仅列出已关联原声和视频的母稿。沿用原画面和录音，重新合成品牌片头、片尾并导出 PDF 和字幕。重新制作会保留旧任务，成片需人工审核。</p>
         <label>母稿<select aria-label="母稿" v-model="source" :disabled="busy"><option value="">选择知识库文档</option><option v-for="d in sources" :key="d.document_id" :value="d.document_id">{{d.title||d.rel_path}} · v{{d.current_revision}}</option></select></label>
-        <button class="primary" :disabled="busy||!source||!data?.saved" @click="produce">制作图文和视频</button>
+        <button class="primary" :disabled="busy||!source||!data?.saved" @click="produce">重制图文和视频</button>
         <p v-if="rendering" role="status"><progress/> 本地制作中 · {{elapsed}} 秒</p>
       </section>
       <template v-if="pipelines.length || productions.length"><h3 v-if="pipelines.length">{{ interactive ? '制作互动作品' : pipeline ? '制作口播视频' : '新建作品' }}</h3>
+      <section v-if="pipelines.some(p=>p!=='aie:interactive') && !interactive" class="box">
+        <button type="button" role="switch" :aria-checked="mode.enabled" :class="{primary:mode.enabled}" :disabled="busy" @click="toggleAuto">Auto · {{mode.enabled?'已开启':'已关闭'}}</button>
+        <small> 对 {{person.display_name}} 持续生效。自动审稿、配音、生成视频，{{mode.service?mode.service.name+' 配音可能计费':'缺少语音服务时暂停'}}，不自动发布。</small>
+      </section>
       <form v-if="pipelines.length" class="row wrap article" @submit.prevent="createProduction">
         <select v-if="pipelines.length > 1" aria-label="制作类型" :disabled="busy" v-model="pipeline">
           <option disabled value="">选择作品类型</option>
           <option v-for="name in pipelines" :key="name" :value="name">{{ name==='aie:interactive' ? '互动作品 · AIE' : '口播视频 · '+name }}</option>
         </select>
           <input aria-label="制作标题" v-model="prodTitle" maxlength="200" placeholder="作品标题（可选）">
+          <label v-if="pipeline && !interactive && library.length">来源文档
+            <select v-model="selectedDoc" :disabled="busy" @change="prodFile=undefined; if(prodPick) prodPick.value=''">
+              <option :value="undefined">上传本地文件</option>
+              <option v-for="d in library" :key="d.document_id" :value="d">{{d.rel_path}} · v{{d.current_revision}}</option>
+            </select>
+          </label>
           <input hidden ref="prodPick" type="file" :accept="interactive?'.json':'.md,.txt'" @change="onProductionPick" >
-          <button type="button" :disabled="busy || !pipeline" @click="prodPick?.click()"><Upload/> {{ prodFile ? prodFile.name : interactive ? '选择作品 JSON' : '选择来源文档' }}</button>
-          <button class="primary" :disabled="busy || !pipeline || !prodFile">{{ interactive ? '生成互动预览' : '新建制作' }}</button>
+          <button v-if="!selectedDoc" type="button" :disabled="busy || !pipeline" @click="prodPick?.click()"><Upload/> {{ prodFile ? prodFile.name : interactive ? '选择作品 JSON' : '选择来源文档' }}</button>
+          <button class="primary" :disabled="busy || !pipeline || (!prodFile && !selectedDoc)">{{ interactive ? '生成互动预览' : mode.enabled ? (busy?'制作中…':'制作视频') : '生成口播初稿' }}</button>
           <small v-if="interactive">上传 AIE 作品 JSON，在预览中试用并审核。通过后生成离线 HTML，无需配音或人物素材。</small>
-          <small v-else-if="pipeline">选一篇 .md 或 .txt，所选能力据此生成口播稿并进入审核。审核通过后点「继续」，按所选流水线推进。</small>
+          <small v-else-if="pipeline && !mode.enabled">从文档提取口播初稿，审核后再配音、制作分镜和视频。无需提供旧视频。</small>
       </form>
       <h3>制作记录</h3>
       <div class="list"><div v-for="p in productions" :key="p.production_id">
         <div class="row wrap"><strong>{{ p.title }}</strong>{{ stage(p.stage) }} · {{ pstatus[p.status] || p.status }}
           <span class="spacer"></span><small>{{ date(p.updated_at) }}</small>
           <button v-if="p.stage==='narration' && personLoaded('aip.narration')" :disabled="busy" @click="narration(p.script_task_id)">配音审核</button>
-          <button v-if="p.delivery_task_id" :disabled="busy" @click="downloadHtml(p.production_id)">下载离线 HTML</button>
+          <button v-if="p.video_task_id" class="primary" :disabled="busy" @click="openTask=p.video_task_id">查看成片</button>
+          <button v-else-if="p.delivery_task_id" :disabled="busy" @click="downloadHtml(p.production_id)">下载离线 HTML</button>
           <button v-else-if="p.status !== 'completed'" class="plain" :disabled="busy || !!p.provider_error" @click="resumeProduction(p.production_id)">{{p.capability==='aie' ? (p.stage==='export'?'生成交付文件':'查看预览') : '继续'}}</button>
         </div>
         <small v-if="p.provider_error && p.status !== 'completed'" role="alert">{{ p.provider_error }}</small>
         <small v-else-if="p.stage==='narration' && !personLoaded('aip.narration')">请在人物能力页加载口播能力。</small>
         <section v-else-if="p.stage==='narration' && narrationTask===p.script_task_id">
-          <div class="row wrap"><button class="primary" :disabled="busy" @click="narration(p.script_task_id,'generate')">仅本地生成</button>
-            <button :disabled="busy" @click="narration(p.script_task_id,'remote')">允许远程生成</button>
-            <small>使用人物当前音色。相同请求会复用待审核候选。</small></div>
-          <p v-if="!takes.length">尚无配音，请先配置人物声音和语音服务。</p>
+          <details open>
+            <summary>已审口播稿 · {{ Array.from(scriptText.trim()).length }} 字</summary>
+            <p style="white-space:pre-wrap;line-height:1.8;max-height:14em;overflow:auto">{{ scriptText }}</p>
+          </details>
+          <p v-if="voiceIssue" role="status">{{ voiceIssue }}</p>
+          <div v-else-if="voicePlan" class="row wrap">
+            <span>{{ person.display_name }} · {{ voicePlan.voice }} · {{ voicePlan.provider }}</span>
+            <small v-if="voicePlan.pending">已有相同稿件和音色的配音，请先试听。退回后可重新生成。</small>
+            <button v-else-if="!takes.some(t=>t.status==='accepted')" class="primary" :disabled="busy" @click="narration(p.script_task_id,'remote')">使用人物音色生成配音</button>
+          </div>
           <div v-for="t in takes" :key="t.candidate_id" class="row wrap">
             <small>{{ date(t.created_at) }} · {{ t.provider_id }} · {{ t.status==='pending'?'待审核':t.status==='accepted'?'已采用':'已退回' }} {{ t.note }}</small>
             <button :disabled="busy" @click="narration(p.script_task_id,'preview',t.candidate_id)">试听</button>

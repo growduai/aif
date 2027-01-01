@@ -187,6 +187,7 @@ pub(super) struct Input {
     message: String,
     check: Option<app::chat::ReviewCheck>,
     gap_seq: Option<i64>,
+    video: Option<app::production::DocumentVideo>,
 }
 
 fn event(value: Value) -> std::result::Result<Event, Infallible> {
@@ -198,6 +199,13 @@ pub(super) async fn turn(
     Path(id): Path<String>,
     Json(input): Json<Input>,
 ) -> Result<Response> {
+    if input.video.is_some()
+        && (input.gap_seq.is_some()
+            || input.check.is_some()
+            || input.message.trim_start().starts_with("/work "))
+    {
+        return Err(invalid("请单独发送制作请求"));
+    }
     if input.gap_seq.is_some()
         && (input.conversation.is_none()
             || input.check.is_some()
@@ -261,7 +269,7 @@ pub(super) async fn turn(
                 let _ = tx.try_send(event(json!({"delta":delta})));
             }
         };
-        let result = app::chat::scoped_turn(
+        let result = app::chat::turn_with_video(
             &ws.root,
             &ws.pool,
             &adapter,
@@ -271,6 +279,7 @@ pub(super) async fn turn(
             &mut preview,
             input.check.as_ref(),
             input.gap_seq,
+            input.video.as_ref(),
         )
         .await;
         drop(guard);
