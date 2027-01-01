@@ -60,6 +60,11 @@ async fn detail_inner(ws: &Workspace, id: &str, tid: &str) -> Result<Value> {
         match app::narrated::preview(&ws.pool, &ws.root, id, snapshot).await {
             Ok(Some(summary)) => {
                 speech = summary;
+                if let Some(digest) = speech["digest"].as_str() {
+                    let resume = app::narrated::resumable(&ws.pool, id, tid, digest).await?
+                        && app::production::auto_mode(&ws.pool, id).await?;
+                    speech["resume"] = json!(resume);
+                }
             }
             Ok(None) => {}
             Err(e) => speech = json!({"error":usage_error(e).1}),
@@ -356,10 +361,18 @@ pub(super) async fn accept(
         (false, None) => None,
         (false, Some(_)) => return Err(invalid("这个任务没有口播稿，请直接接受。")),
     };
-    app::task::accept_revision(&ws.pool, tid, sha, input.revision)
+    app::narrated::accept_review(&ws.pool, &ws.root, &id, tid, sha, input.revision)
         .await
         .map_err(usage_error)?;
-    Ok(Json(detail_inner(&ws, &id, tid).await?))
+    drop(_guard);
+    let follow = app::narrated::after_accept(&ws.pool, &ws.root, &id, tid).await;
+    let mut detail = detail_inner(&ws, &id, tid).await?;
+    match follow {
+        Ok(Some(child)) => detail["continuation"] = json!({"task":child}),
+        Err(e) => detail["continuation"] = json!({"paused":true,"reason":usage_error(e).1}),
+        _ => {}
+    }
+    Ok(Json(detail))
 }
 
 #[derive(Deserialize)]
@@ -792,6 +805,8 @@ pub(super) async fn lesson(
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Narrate {
+    #[serde(default)]
+    resume: bool,
     sha256: String,
     plan: String,
     allow_remote: bool,
@@ -803,6 +818,16 @@ pub(super) async fn narrate(
     Json(input): Json<Narrate>,
 ) -> Data {
     owned(&ws, &id, &tid).await?;
+    if input.resume {
+        if !app::narrated::resumable(&ws.pool, &id, &tid, &input.plan).await? {
+            return Err(invalid("原方案不可恢复，请刷新后查看后续任务。"));
+        }
+        let child = app::narrated::after_accept(&ws.pool, &ws.root, &id, &tid)
+            .await
+            .map_err(usage_error)?
+            .ok_or_else(|| invalid("请核对 Auto 授权和原作品审核状态。"))?;
+        return Ok(Json(json!({"task_id":child})));
+    }
     let (task_id, state) = app::narrated::render(
         &ws.pool,
         &ws.root,

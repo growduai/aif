@@ -49,12 +49,13 @@ pub(super) async fn set_mode(
         .ok_or_else(|| invalid("请选择审核模式"))?;
     let _guard = ws.lock()?;
     let person = ws.person(&id).await?;
-    app::production::set_auto_mode(
+    app::production::set_auto_scope(
         &ws.pool,
         &ws.root,
         &person.person_id,
         enabled,
         &body["service"],
+        body["interactive"] == true,
     )
     .await?;
     Ok(Json(json!({"enabled":enabled})))

@@ -40,9 +40,9 @@ const mode=ref<Mode>({enabled:false})
 function toggleAuto(){
   const enabled=!mode.value.enabled
   const service=mode.value.service
-  if(enabled && !window.confirm(`为 ${props.person.display_name} 持续开启 Auto？后续新建口播视频将自动审核原文摘录，${service?'把口播稿和音色参数发送给 '+service.name+'（'+service.provider+'）合成配音，可能产生费用，并自动采用录音、制作视频':'缺少语音服务时暂停'}。不自动发布，可随时关闭。`))return
+  if(enabled && !window.confirm(`为 ${props.person.display_name} 持续开启 Auto？后续新建口播视频将自动审核原文摘录。组合创作的互动作品审核通过后也会自动制作讲解样片，${service?'把口播稿或最多 600 字的互动讲解稿和音色参数发送给 '+service.name+'（'+service.provider+'）合成配音，可能产生费用，并自动采用录音、制作视频':'缺少语音服务时暂停'}。不自动发布，可随时关闭。`))return
   run(async()=>{
-    const saved=await api<Mode>(path+'/production-mode',{enabled,service})
+    const saved=await api<Mode>(path+'/production-mode',{enabled,service,interactive:enabled})
     mode.value={enabled:saved.enabled,service}
   })
 }

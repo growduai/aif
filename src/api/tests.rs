@@ -2084,3 +2084,225 @@ async fn auto_mode_persists_per_person_until_disabled() {
     json_call(&app, &url, json!({"enabled":false})).await;
     assert!(!app::production::auto_mode(&pool, id).await.unwrap());
 }
+
+#[tokio::test]
+#[ignore = "需要相邻 AIE 仓库及 Node.js 20+"]
+async fn combined_aie_chat_review_restart() {
+    combined_flow(false).await
+}
+
+#[tokio::test]
+#[ignore = "Requires a trusted local AIP replay workspace with cached narration"]
+async fn cached_aie_video_delivery() {
+    combined_flow(true).await
+}
+
+async fn combined_flow(replay: bool) {
+    use aip::{ports::chat_model::*, services::conversation};
+    struct Reply(String);
+    #[async_trait::async_trait]
+    impl ChatModel for Reply {
+        async fn complete(
+            &self,
+            req: &ModelRequest,
+            sink: &mut (dyn FnMut(String) + Send),
+        ) -> std::result::Result<FinishReason, ModelError> {
+            assert!(req
+                .messages
+                .iter()
+                .any(|m| m.content.contains("interactive.preview")));
+            sink(self.0.clone());
+            Ok(FinishReason::Stop)
+        }
+        fn capabilities(&self) -> ModelCapabilities {
+            ModelCapabilities {
+                chat: true,
+                streaming: true,
+                tool_calls: false,
+                context_window: 32768,
+                multimodal_input: false,
+            }
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    if replay {
+        let source = std::env::var("AIF_REPLAY_SOURCE").unwrap();
+        assert!(std::process::Command::new("python3").args(["-c",r#"
+import sqlite3,sys,shutil,pathlib
+src,dst=map(pathlib.Path,sys.argv[1:])
+db=sqlite3.connect(dst/'aip.sqlite')
+sqlite3.connect((src/'aip.sqlite').resolve().as_uri()+'?mode=ro&immutable=1',uri=True).backup(db)
+db.executescript("""
+UPDATE model_profiles SET api_key='offline', credential_ref='';
+CREATE TRIGGER offline_only BEFORE INSERT ON external_calls BEGIN SELECT RAISE(ABORT,'offline replay'); END;
+""")
+db.close()
+for folder in ['objects','people','config']:
+    shutil.copytree(src/folder,dst/folder)
+"#,&source]).arg(root.path()).status().unwrap().success());
+        app::open_workspace(root.path())
+            .await
+            .unwrap()
+            .close()
+            .await;
+    }
+    let app = router(root.path().into(), HOST.into()).await.unwrap();
+    let pool = app::open_workspace(root.path()).await.unwrap();
+    let base = if replay {
+        let pid = app::person::resolve(&pool, "growdu")
+            .await
+            .unwrap()
+            .person_id;
+        format!("/api/people/{pid}")
+    } else {
+        person(&app).await
+    };
+    let pid = base.rsplit('/').next().unwrap();
+    if !replay {
+        let cap = app::capability::load(&std::fs::canonicalize("../aie").unwrap()).unwrap();
+        app::capability::install(&pool, &cap).await.unwrap();
+        app::capability::set_enabled(&pool, "aie", true)
+            .await
+            .unwrap();
+        app::capability::set_person(&pool, pid, "aie", true)
+            .await
+            .unwrap();
+    }
+    let conv = conversation::create(&pool, pid, "mock", &app::chat::m0_policy_hash())
+        .await
+        .unwrap();
+    let doc = std::fs::read_to_string("../aie/examples/narrated.json").unwrap();
+    let reply = json!({"tool":"production.compose","params":{"title":"写时复制","body":"进程可以共享物理页，写入时再复制。","companion":{"capability":"aie","operation":"interactive.preview","text":doc}}});
+    let adapter: Arc<dyn ChatModel> = Arc::new(Reply(reply.to_string()));
+    let turn = app::chat::turn_with_video(
+        root.path(),
+        &pool,
+        &adapter,
+        "mock",
+        &conv,
+        "写一篇写时复制文章，设计互动实验并制作视频",
+        &mut |_| {},
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let path = format!("{base}/conversations/{}/work", conv.conversation_id);
+    let trace = json_call(&app, &path, Value::Null).await;
+    let plan = &trace["plans"][0];
+    assert_eq!(plan["source_recorded"], 1, "{}", turn.reply);
+    assert_eq!(plan["proposal_state"], "Planned", "{}", turn.reply);
+    let uri = format!("{base}/tasks/{}", plan["proposal_task"].as_str().unwrap());
+    let preview = json_call(&app, &format!("{uri}/resume"), json!({})).await;
+    assert_eq!(preview["verified"], true, "{preview}");
+    let review = &preview["review"];
+    assert_eq!(review["body"], doc);
+    let mode = json_call(&app, &format!("{base}/production-mode"), Value::Null).await;
+    json_call(
+        &app,
+        &format!("{base}/production-mode"),
+        json!({"enabled":true,"interactive":true,"service":mode["service"]}),
+    )
+    .await;
+    let accepted = json_call(
+        &app,
+        &format!("{uri}/accept"),
+        json!({"sha256":review["sha256"],"revision":review["revision"]}),
+    )
+    .await;
+    assert_eq!(accepted["task"]["state"], "Completed");
+    if replay {
+        let id = accepted["continuation"]["task"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{}", accepted["continuation"]));
+        let child = format!("{base}/tasks/{id}");
+        let result = json_call(&app, &child, Value::Null).await;
+        assert_eq!(
+            result["task"]["state"], "ReviewRequired",
+            "{}",
+            result["task"]["stop_reason"]
+        );
+        let accepted_video = json_call(&app, &format!("{child}/accept"), json!({})).await;
+        assert_eq!(accepted_video["task"]["state"], "Completed");
+        let video = result["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["kind"] == "video")
+            .unwrap();
+        let mp4 = call(
+            &app,
+            &format!(
+                "{child}/artifacts/{}/{}",
+                video["step"].as_str().unwrap(),
+                video["index"]
+            ),
+            None,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(&mp4[4..8], b"ftyp");
+        let sample = root.path().join("replay.mp4");
+        std::fs::write(&sample, &mp4).unwrap();
+        let probe = std::process::Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&sample)
+            .output()
+            .unwrap();
+        assert!(probe.status.success());
+        let tracks = String::from_utf8(probe.stdout).unwrap();
+        assert!(
+            tracks.lines().any(|line| line == "video")
+                && tracks.lines().any(|line| line == "audio")
+        );
+        if let Some(out) = std::env::var_os("AIF_REPLAY_EXPORT") {
+            std::fs::create_dir(&out).unwrap();
+            std::fs::copy(sample, std::path::Path::new(&out).join("sample.mp4")).unwrap();
+        }
+    } else {
+        assert_eq!(accepted["continuation"]["paused"], true);
+        assert!(accepted["continuation"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("渲染能力"));
+    }
+    let file = accepted["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["kind"] == "interactive_html")
+        .unwrap();
+    let download = format!(
+        "{uri}/artifacts/{}/{}",
+        file["step"].as_str().unwrap(),
+        file["index"]
+    );
+    drop(app);
+    pool.close().await;
+    let restarted = router(root.path().into(), HOST.into()).await.unwrap();
+    let trace = json_call(&restarted, &path, Value::Null).await;
+    assert_eq!(trace["plans"][0]["proposal_review"], "accepted");
+    assert_eq!(
+        trace["plans"][0]["video_delivery_recorded"],
+        i32::from(replay)
+    );
+    let html = call(&restarted, &download, None, StatusCode::OK).await;
+    if replay {
+        if let Some(out) = std::env::var_os("AIF_REPLAY_EXPORT") {
+            std::fs::write(std::path::Path::new(&out).join("interactive.html"), &html).unwrap();
+        }
+    }
+    assert!(String::from_utf8(html).unwrap().contains("<html"));
+    assert_eq!(
+        trace["tasks"].as_array().unwrap().len(),
+        if replay { 2 } else { 1 }
+    );
+}

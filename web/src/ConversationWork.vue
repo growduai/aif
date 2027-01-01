@@ -9,7 +9,8 @@ type Item={id:string;seq:number|null;title:string;state:string;events:{event:str
 type Task=Item & {at:string;origin:{kind:string|null;version:string|null;goal_revision:number|null;model:string|null;profile:string|null};display_state:string;parent:string|null;goal:string|null;files:{name:string;kind:string}[];reviews:{revision:number;status:string;note:string}[]}
 type Progress={question:string;steps:{query:string;hits:number}[]}
 const missing=(p:Progress)=>p.steps.filter(s=>!s.hits).map(s=>s.query)
-type Trace={tasks:Task[];goals:Item[];calls:{progress?:Progress|null;seq:number;tool:string;state:string;at:string}[]}
+type Plan={turn:number;expected:string[];source_recorded:number;proposal_task:string|null;proposal_state:string|null;proposal_review:string|null;video_delivery_recorded:number}
+type Trace={plans?:Plan[];tasks:Task[];goals:Item[];calls:{progress?:Progress|null;seq:number;tool:string;state:string;at:string}[]}
 const data=ref<Trace>(),error=ref('')
 const feedback=ref(''),saving=ref(false)
 async function inspect(t:Task){
@@ -60,7 +61,7 @@ onMounted(()=>{
   timer=window.setInterval(()=>{if(data.value?.tasks.some(t=>['Running','ReviewRequired','Planned','Paused','NeedsHuman'].includes(t.state))||data.value?.goals.length)load()},15000)
 })
 onUnmounted(()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',load)})
-function source(item:Item){
+function source(item:Pick<Item,"seq">){
   const msg=props.messages.find(m=>m.seq===item.seq)
   return msg?(msg.role==='user'?'需求 · ':'回复 · ')+msg.content.slice(0,56):'独立工作'
 }
@@ -75,6 +76,13 @@ const name=(s:string)=>names[s]||readable(stateLabel(s))
   <button v-if="error" @click="load">{{error}} · 重试加载工作记录</button>
   <section class="trace" v-if="data&&(data.tasks.length||data.calls.length||data.goals.length)" aria-label="本次对话的工作">
     <strong>本次对话的工作</strong>
+    <article v-for="plan in data.plans?.filter(p=>p.expected.includes('interactive_html'))" :key="'plan'+plan.turn">
+      <small>{{source({seq:plan.turn})}}</small>
+      <b>文章 · {{plan.source_recorded?'已保存':'未找到原稿'}}</b>
+      <span>互动提案 · {{plan.proposal_review==='returned'?'已退回':plan.proposal_review==='accepted'?'审核通过':plan.proposal_state?stateLabel(plan.proposal_state):'尚未关联任务'}}</span>
+      <span>视频 · {{plan.video_delivery_recorded?'已有交付记录':'尚未确认交付'}}</span>
+      <button v-if="plan.proposal_task" @click="emit('go','记录',plan.proposal_task)">查看互动任务</button>
+    </article>
     <p role="status" v-if="feedback">{{feedback}}</p>
     <small v-if="!data.tasks.length && data.calls.some(c=>c.tool==='draft.create' && c.state==='ok')">已创建草稿，本会话暂无扩展任务记录。</small>
     <template v-for="(call,i) in data.calls" :key="'progress'+i">

@@ -62,6 +62,9 @@ async function apply(path: string, payload: object, done: string) {
   const review=data.value?.review
   if(review && ['accept','return','revise'].includes(path))payload={...payload,revision:review.revision,sha256:review.sha256}
   await run(async () => { data.value = await api<TaskDetail>(`people/${props.person}/tasks/${props.task}/${path}${path==='resume'?'?background=true':''}`, payload)
+    const next=(data.value as TaskDetail & {continuation?:{task?:string;paused?:boolean;reason?:string}}).continuation
+    if(next?.task){ emit('changed');emit('open',next.task);return }
+    if(next?.paused){notice.value='已通过审核，自动制作暂停。'+(next.reason||'请检查后续任务、分镜和语音服务。');emit('changed');return}
     if(path==='revise'||path==='return'){body.value=data.value.review?.body||'';note.value=''}
     if(path==='resume' && previews.value.length)void preview(previews.value[0].a)
     notice.value = path==='resume' && data.value.task.state==='ReviewRequired'?'执行完成，请核对下方成果并决定通过或退回。':path==='accept' && data.value.task.state==='Completed'?'已通过审核，任务已完成。':done; mode.value = '' })
@@ -196,18 +199,18 @@ async function runSubmit() {
 const drafting=ref(false)
 function narrate(){
   const speech=data.value?.speech
-  if(!speech || speech.error || !confirm(`将这 ${speech.lines.length} 句讲解及音色参数发送给 ${speech.provider} 合成配音，可能计费。已合成的相同片段会复用。继续吗？`))return
+  if(!speech || speech.error || !speech.resume && !confirm(`将这 ${speech.lines.length} 句讲解及音色参数发送给 ${speech.provider} 合成配音，可能计费。已合成的相同片段会复用。继续吗？`))return
   run(async()=>{
     drafting.value=true
     try {
-      const r=await (await request(`people/${props.person}/tasks/${props.task}/narrate`,{plan:speech.digest,allow_remote:true,sha256:data.value?.review?.sha256})).json()
+      const r=await (await request(`people/${props.person}/tasks/${props.task}/narrate`,{plan:speech.digest,resume:speech.resume,allow_remote:!speech.resume,sha256:data.value?.review?.sha256})).json()
       emit('open',r.task_id)
     } finally { drafting.value=false }
   })
 }
 function accept() {
   const sha = data.value?.review?.sha256
-  if (!confirm(interactive.value ? '确认这版互动作品？交付将使用本次审核的作品源文件。' : sha ? '接受这版口播稿？接受后任务完成，录音与后续产物以这一版为准。' : '接受审核？接受后任务完成。')) return
+  if (!confirm(interactive.value ? '确认这版互动作品？已授权 Auto 互动配音的组合请求将继续制作样片，可能产生费用。' : sha ? '接受这版口播稿？接受后任务完成，录音与后续产物以这一版为准。' : '接受审核？接受后任务完成。')) return
   apply('accept', sha ? { sha256: sha } : {}, '已接受。')
 }
 function cancel() {
@@ -330,7 +333,8 @@ function summary(v: unknown) { const s = JSON.stringify(v); return s && s !== 'n
             <details><summary>核对讲解稿 · {{data.speech.lines.length}} 句 · {{data.speech.characters}} 字符</summary>
               <ol><li v-for="(line,i) in data.speech.lines" :key="i">{{line}}</li></ol>
             </details>
-            <button class="primary" :disabled="busy" @click="narrate"><Film/>{{drafting?'正在合成配音和动画…':'使用人物音色生成样片'}}</button>
+            <button class="primary" :disabled="busy" @click="narrate"><Film/>{{drafting?'正在合成配音和动画…':data.speech.resume?'继续原配音和样片制作':'使用人物音色生成样片'}}</button>
+            <small v-if="data.speech.resume">将按 Auto 授权复用已保存的片段，剩余配音可能计费。</small>
             <small>自动使用人物标识、片头和片尾。视频单独审核。</small>
           </template>
         </section>
